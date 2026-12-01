@@ -82,18 +82,61 @@ def _parse_screener_tables(slug: str) -> dict:
             resp = requests.get(url, headers=HEADERS, timeout=10)
             if resp.status_code == 200 and "profit-loss" in resp.text:
                 soup = BeautifulSoup(resp.text, "lxml")
-                out = {"source": "screener", "url": url, "top_ratios": {}, "tables": {}}
+                out = {
+                    "source": "screener",
+                    "url": url,
+                    "company_name": None,
+                    "sector": None,
+                    "industry": None,
+                    "high_52w": None,
+                    "low_52w": None,
+                    "top_ratios": {},
+                    "tables": {},
+                }
 
+                # Extract full company name from H1
+                h1 = soup.find("h1")
+                if h1:
+                    out["company_name"] = h1.get_text(strip=True)
+
+                # Extract Sector & Industry breadcrumbs from #peers
+                peers_sec = soup.find("section", id="peers")
+                if peers_sec:
+                    links = [
+                        a.get_text(strip=True)
+                        for a in peers_sec.select("p a")
+                        if a.get_text(strip=True)
+                    ]
+                    if len(links) >= 1:
+                        out["sector"] = links[0]
+                    if len(links) >= 2:
+                        out["industry"] = links[1]
+
+                # Parse #top-ratios including both High and Low numbers in "High / Low"
                 for li in soup.select("#top-ratios li"):
                     name_el = li.select_one(".name")
-                    val_el = li.select_one(".number")
-                    if name_el and val_el:
-                        key = name_el.get_text(strip=True)
-                        val_txt = val_el.get_text(strip=True).replace(",", "")
+                    num_els = li.select(".number")
+                    if not name_el or not num_els:
+                        continue
+
+                    key = name_el.get_text(strip=True)
+                    parsed_nums = []
+                    for el in num_els:
+                        txt = el.get_text(strip=True).replace(",", "")
                         try:
-                            out["top_ratios"][key] = float(val_txt)
+                            parsed_nums.append(float(txt))
                         except ValueError:
-                            out["top_ratios"][key] = val_txt
+                            pass
+
+                    if "high / low" in key.lower() and parsed_nums:
+                        out["high_52w"] = parsed_nums[0]
+                        if len(parsed_nums) > 1:
+                            out["low_52w"] = parsed_nums[1]
+                        out["top_ratios"][key] = parsed_nums[0]
+                    elif parsed_nums:
+                        out["top_ratios"][key] = parsed_nums[0]
+                    else:
+                        out["top_ratios"][key] = num_els[0].get_text(strip=True)
 
                 for sec_id in ["profit-loss", "balance-sheet", "cash-flow", "shareholding"]:
                     sec = soup.find("section", id=sec_id)
@@ -141,21 +184,26 @@ def fetch_stock_bundle(ticker: str) -> dict:
     is_indian = ticker.endswith(".NS") or ticker.endswith(".BO")
     slug = ticker.replace(".NS", "").replace(".BO", "")
 
-    yf_ticker = yf.Ticker(ticker)
-    info = {}
-    try:
-        info = yf_ticker.info or {}
-    except Exception as e:
-        log_error("YF_INFO_FAILED", str(e), ticker)
+    # Fetch Screener first for Indian stocks so metadata & CMP survive Yahoo cloud IP blocks
+    screener_data = _parse_screener_tables(slug) if is_indian else {}
+    top_ratios = screener_data.get("top_ratios", {}) if screener_data else {}
 
-    # Fetch MAX available historical price & volume data (from 1992 / listing date to today)
+    yf_ticker = yf.Ticker(ticker)
+
+    # Fetch MAX available historical price & volume data (uses chart endpoint, no crumb needed)
     hist = pd.DataFrame()
     try:
         hist = yf_ticker.history(period="max", interval="1d")
     except Exception as e:
         log_error("YF_HISTORY_MAX_FAILED", str(e), ticker)
 
-    screener_data = _parse_screener_tables(slug) if is_indian else {}
+    # Only call .info when Screener didn't already supply metadata (avoids 429/401 crumb block on Render)
+    info = {}
+    if not screener_data:
+        try:
+            info = yf_ticker.info or {}
+        except Exception as e:
+            log_error("YF_INFO_FAILED", str(e), ticker)
 
     yf_financials = {}
     if not screener_data:
@@ -168,11 +216,36 @@ def fetch_stock_bundle(ticker: str) -> dict:
         except Exception as e:
             log_error("YF_STATEMENTS_FAILED", str(e), ticker)
 
+    screener_cmp = top_ratios.get("Current Price")
     cmp = (
         info.get("currentPrice")
         or info.get("regularMarketPrice")
         or (float(hist["Close"].iloc[-1]) if not hist.empty else None)
+        or (float(screener_cmp) if isinstance(screener_cmp, (int, float)) else None)
     )
+
+    # Compute 52W High/Low from Screener top_ratios, yf info, or trailing 252 trading days
+    recent_1y = hist.tail(252) if not hist.empty else pd.DataFrame()
+    hist_high_52w = (
+        float(recent_1y["High"].max())
+        if not recent_1y.empty and "High" in recent_1y.columns
+        else None
+    )
+    hist_low_52w = (
+        float(recent_1y["Low"].min())
+        if not recent_1y.empty and "Low" in recent_1y.columns
+        else None
+    )
+
+    high_52w = info.get("fiftyTwoWeekHigh") or screener_data.get("high_52w") or hist_high_52w
+    low_52w = info.get("fiftyTwoWeekLow") or screener_data.get("low_52w") or hist_low_52w
+
+    # Synthesize 1-row fallback price_history if Yahoo chart endpoint is also rate-limited
+    if hist.empty and cmp is not None:
+        hist = pd.DataFrame(
+            {"Open": [cmp], "High": [high_52w or cmp], "Low": [low_52w or cmp], "Close": [cmp], "Volume": [0]},
+            index=pd.DatetimeIndex([pd.Timestamp.now().normalize()]),
+        )
 
     if cmp:
         earliest_date = hist.index[0].strftime("%Y-%m-%d") if not hist.empty else "N/A"
@@ -192,14 +265,14 @@ def fetch_stock_bundle(ticker: str) -> dict:
 
     return {
         "ticker": ticker,
-        "name": info.get("longName") or info.get("shortName") or slug,
-        "sector": info.get("sector", "N/A"),
-        "industry": info.get("industry", "N/A"),
+        "name": info.get("longName") or info.get("shortName") or screener_data.get("company_name") or slug,
+        "sector": info.get("sector") or screener_data.get("sector") or "N/A",
+        "industry": info.get("industry") or screener_data.get("industry") or "N/A",
         "currency": "₹" if is_indian else "$",
         "is_indian": is_indian,
         "cmp": cmp,
-        "high_52w": info.get("fiftyTwoWeekHigh"),
-        "low_52w": info.get("fiftyTwoWeekLow"),
+        "high_52w": high_52w,
+        "low_52w": low_52w,
         "info": info,
         "price_history": hist,
         "screener": screener_data,
