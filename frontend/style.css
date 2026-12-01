@@ -1,0 +1,167 @@
+/* ==========================================================
+   Theme 1: Cosmic Purple (Default — Preserved Original Look)
+   ========================================================== */
+:root,
+[data-theme="purple"] {
+  --bg-main: #080410;
+  --bg-nav: rgba(12, 6, 24, 0.94);
+  --bg-card: #130922;
+  --bg-sub: #0b0516;
+  --bg-input: #0d061a;
+  --text-main: #f3f0ff;
+  --text-muted: #a79bc2;
+  --border-card: rgba(168, 85, 247, 0.24);
+  --accent: #c084fc;
+  --btn-bg: #9333ea;
+  --btn-hover: #7e22ce;
+}
+
+/* ==========================================================
+   Theme 2: Pure Black (AMOLED Dark)
+   ========================================================== */
+[data-theme="black"] {
+  --bg-main: #000000;
+  --bg-nav: rgba(10, 10, 10, 0.95);
+  --bg-card: #0d0d0d;
+  --bg-sub: #141414;
+  --bg-input: #121212;
+  --text-main: #f5f5f5;
+  --text-muted: #9ca3af;
+  --border-card: rgba(255, 255, 255, 0.14);
+  --accent: #38bdf8;
+  --btn-bg: #0284c7;
+  --btn-hover: #0369a1;
+}
+
+/* ==========================================================
+   Theme 3: Clean White (Light Mode)
+   ========================================================== */
+[data-theme="white"] {
+  --bg-main: #f4f6f9;
+  --bg-nav: rgba(255, 255, 255, 0.96);
+  --bg-card: #ffffff;
+  --bg-sub: #f8fafc;
+  --bg-input: #ffffff;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --border-card: #cbd5e1;
+  --accent: #6d28d9;
+  --btn-bg: #7c3aed;
+  --btn-hover: #6d28d9;
+}
+
+body {
+  background-color: var(--bg-main);
+  color: var(--text-main);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.glass-nav {
+  background: var(--bg-nav);
+  backdrop-filter: blur(10px);
+}
+
+.glass-card {
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+}
+
+.sub-panel {
+  background: var(--bg-sub);
+  border: 1px solid var(--border-card);
+  color: var(--text-main);
+}
+
+.theme-input {
+  background-color: var(--bg-input) !important;
+  color: var(--text-main) !important;
+  border-color: var(--border-card) !important;
+}
+
+.theme-dropdown {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-card);
+}
+
+.theme-dropdown .dropdown-item {
+  color: var(--text-main);
+}
+
+.theme-dropdown .dropdown-item:hover {
+  background-color: rgba(168, 85, 247, 0.18);
+}
+
+.text-muted-custom {
+  color: var(--text-muted) !important;
+}
+
+.border-accent {
+  border-color: var(--accent) !important;
+}
+
+.text-accent {
+  color: var(--accent) !important;
+}
+
+.bg-accent {
+  background-color: var(--btn-bg) !important;
+  color: #ffffff !important;
+}
+
+.bg-accent-soft {
+  background-color: rgba(168, 85, 247, 0.18);
+}
+
+.btn-accent {
+  background-color: var(--btn-bg);
+  border-color: var(--btn-bg);
+  color: #ffffff;
+}
+
+.btn-accent:hover {
+  background-color: var(--btn-hover);
+  border-color: var(--btn-hover);
+  color: #ffffff;
+}
+
+.theme-table {
+  color: var(--text-main) !important;
+}
+
+.nav-pills .nav-link {
+  color: var(--text-muted);
+  background-color: rgba(128, 128, 128, 0.08);
+  font-size: 0.85rem;
+}
+
+.nav-pills .nav-link.active {
+  background-color: var(--btn-bg);
+  color: #ffffff;
+}
+
+.ratio-tile {
+  background: var(--bg-sub);
+  border: 1px solid var(--border-card);
+  border-radius: 8px;
+  padding: 10px 12px;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.ratio-tile:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+@media print {
+  nav, #recalcBtn, #resetParamsBtn, #timeframeBtns, #returnToggleBtn {
+    display: none !important;
+  }
+  body, .glass-card {
+    background: #ffffff !important;
+    color: #000000 !important;
+    border: 1px solid #cccccc !important;
+  }
+}

@@ -1,0 +1,1142 @@
+/**
+ * ============================================================================
+ * QuantValue Frontend Controller (frontend/app.js)
+ * ============================================================================
+ * Manages SPA routing & URL state persistence, theme switching, company search,
+ * Chart.js multi-metric Screener visualizations with mouse hover crosshairs &
+ * drag-to-measure CAGR, guru scorecards, 78-ratio filtering, interactive Ratio
+ * Guide modal, 3-color watchlist, and Service Worker offline support.
+ */
+
+let currentTicker = null;
+let activeCategory = "all";
+let lastData = null;
+let charts = {};
+
+// Screener chart display state
+let activeTimeframe = "MAX";
+let activeChartMode = "price";
+let showReturnBanner = false;
+
+/**
+ * Shorthand DOM selector helper.
+ * @param {string} id - Element ID in index.html
+ * @returns {HTMLElement|null}
+ */
+const $ = (id) => document.getElementById(id);
+
+// ============================================================================
+// 1. FRONTEND ANALYTICS TELEMETRY
+// ============================================================================
+
+/**
+ * Sends user interaction events (searches, parameter tweaks, drag-CAGR usage,
+ * theme switches, watchlist actions, ratio guide views) to `/api/log` so
+ * backend monthly JSONL logs capture full user behavior.
+ *
+ * @param {string} eventType - Standardized action identifier
+ * @param {object} details - Key-value metadata describing the action
+ * @param {string} ticker - Active stock symbol if applicable
+ */
+function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
+  fetch("/api/log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_type: eventType, ticker, details }),
+  }).catch(() => {});
+}
+
+// ============================================================================
+// 2. VIEW NAVIGATION & URL STATE PERSISTENCE
+// ============================================================================
+
+/**
+ * Toggles visibility between the three main SPA views ("home", "watchlist",
+ * and "dashboard"), updates the browser tab title, and optionally pushes the
+ * view state into the browser URL (`window.history.pushState`) so page reloads
+ * and Back/Forward navigation preserve the user's current screen.
+ *
+ * @param {"home"|"watchlist"|"dashboard"} viewName - Target view to display
+ * @param {boolean} updateUrl - Whether to push a new entry into browser history
+ */
+function showView(viewName, updateUrl = true) {
+  $("homeView").classList.toggle("d-none", viewName !== "home");
+  $("watchlistView").classList.toggle("d-none", viewName !== "watchlist");
+  $("dashboard").classList.toggle("d-none", viewName !== "dashboard");
+  $("navSearchWrapper").classList.toggle("d-none", viewName === "home");
+  $("errorBox").classList.add("d-none");
+
+  if (viewName === "home") {
+    currentTicker = null;
+    document.title = "QuantValue — Fundamental Equity Screener";
+    renderHomeWatchlistPreview();
+    if (updateUrl) {
+      window.history.pushState({ view: "home" }, "", window.location.pathname);
+    }
+  }
+
+  if (viewName === "watchlist") {
+    currentTicker = null;
+    document.title = "My Watchlist — QuantValue";
+    renderFullWatchlistPage();
+    if (updateUrl) {
+      window.history.pushState({ view: "watchlist" }, "", `${window.location.pathname}?view=watchlist`);
+    }
+  }
+
+  sendTelemetry("VIEW_NAVIGATION", { view: viewName });
+}
+
+$("brandHomeLink").addEventListener("click", (e) => {
+  e.preventDefault();
+  showView("home");
+});
+$("navHomeBtn").addEventListener("click", () => showView("home"));
+$("navWatchlistBtn").addEventListener("click", () => showView("watchlist"));
+$("openWatchlistFromHomeBtn").addEventListener("click", () => showView("watchlist"));
+
+// ============================================================================
+// 3. APPEARANCE THEME ENGINE (Cosmic Purple | Pure Black | Clean White)
+// ============================================================================
+
+/**
+ * Applies the selected CSS variable theme (`data-theme` attribute on <html>),
+ * persists it to `localStorage`, and re-renders active Chart.js instances so
+ * axis label contrast adjusts automatically for light vs. dark backgrounds.
+ *
+ * @param {"purple"|"black"|"white"} themeName - Selected color theme
+ */
+function applyTheme(themeName) {
+  document.documentElement.setAttribute("data-theme", themeName);
+  localStorage.setItem("qv_theme", themeName);
+  if (lastData) {
+    renderMainScreenerChart();
+    renderProjectionChart(lastData.meta.currency, lastData.forecast);
+  }
+}
+
+document.querySelectorAll(".theme-option").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const choice = btn.dataset.themeChoice;
+    applyTheme(choice);
+    sendTelemetry("THEME_CHANGED", { theme: choice });
+  });
+});
+
+// ============================================================================
+// 4. DEBOUNCED COMPANY AUTOCOMPLETE & SMART TICKER RESOLUTION
+// ============================================================================
+
+/**
+ * Attaches live debounced autocomplete (300ms delay) and Enter/Button search
+ * resolution to a search input, dropdown container, and submit button pair.
+ *
+ * @param {HTMLInputElement} inputEl - Search text box
+ * @param {HTMLElement} dropdownEl - Autocomplete results list container
+ * @param {HTMLButtonElement} btnEl - Analyze trigger button
+ */
+function bindSearchPair(inputEl, dropdownEl, btnEl) {
+  let timer = null;
+
+  inputEl.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = inputEl.value.trim();
+    if (q.length < 2) {
+      dropdownEl.classList.add("d-none");
+      return;
+    }
+
+    timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        dropdownEl.innerHTML = "";
+
+        if (!data.results || data.results.length === 0) {
+          dropdownEl.classList.add("d-none");
+          return;
+        }
+
+        data.results.forEach((item) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "list-group-item list-group-item-action bg-dark text-light border-secondary d-flex justify-content-between";
+          btn.innerHTML = `<span><strong>${item.name}</strong> <small class="text-secondary">(${item.symbol})</small></span><span class="badge bg-secondary">${item.exchange}</span>`;
+          btn.onclick = () => {
+            inputEl.value = "";
+            dropdownEl.classList.add("d-none");
+            loadStock(item.symbol);
+          };
+          dropdownEl.appendChild(btn);
+        });
+        dropdownEl.classList.remove("d-none");
+      } catch (_) {}
+    }, 300);
+  });
+
+  async function executeSearch() {
+    const val = inputEl.value.trim();
+    if (!val) return;
+    inputEl.value = "";
+    dropdownEl.classList.add("d-none");
+
+    if (val.includes(".") || (val === val.toUpperCase() && !val.includes(" "))) {
+      loadStock(val.includes(".") ? val.toUpperCase() : `${val.toUpperCase()}.NS`);
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(val)}`);
+      const data = await res.json();
+      if (data.results && data.results.length > 0) {
+        loadStock(data.results[0].symbol);
+      } else {
+        loadStock(`${val.toUpperCase().replace(/\s+/g, "")}.NS`);
+      }
+    } catch (_) {
+      loadStock(`${val.toUpperCase().replace(/\s+/g, "")}.NS`);
+    }
+  }
+
+  btnEl.addEventListener("click", executeSearch);
+  inputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      executeSearch();
+    }
+  });
+}
+
+bindSearchPair($("homeSearchInput"), $("homeSearchDropdown"), $("homeSearchBtn"));
+bindSearchPair($("navSearchInput"), $("navSearchDropdown"), $("navSearchBtn"));
+
+document.querySelectorAll(".quick-stock-btn").forEach((btn) => {
+  btn.addEventListener("click", () => loadStock(btn.dataset.ticker));
+});
+
+// ============================================================================
+// 5. VALUATION PARAMETER RECALCULATION & RESET CONTROLS
+// ============================================================================
+
+$("recalcBtn").addEventListener("click", () => {
+  if (!currentTicker) return;
+  sendTelemetry("RECALCULATE_PARAMETERS", {
+    graham_mult: $("grahamMultInput").value,
+    growth_rate: $("growthInput").value || "auto",
+    horizon: $("horizonInput").value,
+    bond_yield: $("yieldInput").value,
+  });
+  loadStock(currentTicker, false);
+});
+
+$("resetParamsBtn").addEventListener("click", () => {
+  $("grahamMultInput").value = 22.5;
+  $("growthInput").value = "";
+  $("horizonInput").value = "10";
+  $("yieldInput").value = 7.0;
+  if (currentTicker) loadStock(currentTicker, false);
+});
+
+// ============================================================================
+// 6. MAIN DATA FETCHER & DASHBOARD RENDERER
+// ============================================================================
+
+/**
+ * Fetches complete fundamental analysis, 78 ratios, historical series, guru
+ * evaluations, and 10/20-year forecasts from `/api/analyze/{ticker}`.
+ * Syncs `?ticker={ticker}` into the URL so browser reload (F5) re-fetches
+ * the exact same company rather than resetting to the home screen.
+ *
+ * @param {string} ticker - Exchange-qualified ticker symbol (e.g. "ICICIBANK.NS", "AAPL")
+ * @param {boolean} updateUrl - Whether to update browser history URL
+ */
+async function loadStock(ticker, updateUrl = true) {
+  currentTicker = ticker;
+  if (updateUrl) {
+    window.history.pushState(
+      { view: "dashboard", ticker },
+      "",
+      `${window.location.pathname}?ticker=${encodeURIComponent(ticker)}`
+    );
+  }
+
+  $("homeSearchInput").value = "";
+  $("navSearchInput").value = "";
+  showView("dashboard", false);
+
+  $("loader").classList.remove("d-none");
+  $("dashboard").classList.add("d-none");
+  $("errorBox").classList.add("d-none");
+
+  const gMult = $("grahamMultInput").value || 22.5;
+  const gRate = $("growthInput").value;
+  const horizon = $("horizonInput").value || 10;
+  const bYield = $("yieldInput").value || 7.0;
+
+  let url = `/api/analyze/${encodeURIComponent(ticker)}?graham_mult=${gMult}&horizon=${horizon}&bond_yield=${bYield}`;
+  if (gRate !== "") url += `&growth_rate=${gRate}`;
+
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || "Failed to analyze ticker.");
+    }
+    const data = await res.json();
+    lastData = data;
+    syncWatchlistMetadata(data);
+    renderDashboard(data);
+  } catch (err) {
+    if (!navigator.onLine) {
+      window.location.href = "/offline.html";
+      return;
+    }
+    $("errorBox").textContent = err.message;
+    $("errorBox").classList.remove("d-none");
+  } finally {
+    $("loader").classList.add("d-none");
+  }
+}
+
+/**
+ * Populates all header badges, AI Guru commentary cards, interactive charts,
+ * projection tables, separate Guru scorecards, and the 78-ratio grid.
+ *
+ * @param {object} data - JSON payload returned by `/api/analyze/{ticker}`
+ */
+function renderDashboard(data) {
+  $("dashboard").classList.remove("d-none");
+  const { meta, ratios, gurus, forecast } = data;
+  const cur = meta.currency;
+
+  document.title = `${meta.name} (${cur}${meta.cmp}) — QuantValue`;
+
+  $("compName").textContent = meta.name;
+  $("compTicker").textContent = meta.ticker;
+  $("compMeta").textContent = `${meta.sector} • ${meta.industry}`;
+  $("compPrice").textContent = `${cur}${meta.cmp}`;
+  $("comp52w").textContent = `52W High: ${cur}${meta.high_52w || "N/A"} | 52W Low: ${cur}${meta.low_52w || "N/A"}`;
+
+  const lynchCat = gurus.lynch.classification;
+  const catBadge = $("lynchCategoryBadge");
+  catBadge.textContent = `Lynch Type: ${lynchCat.category}`;
+  catBadge.className = `badge bg-${lynchCat.badge}`;
+  catBadge.title = lynchCat.reason;
+
+  const ai = forecast.ai_advisor;
+  const vBadge = $("verdictBadge");
+  vBadge.textContent = ai.overall_verdict;
+  vBadge.className = `badge fs-6 bg-${ai.verdict_badge}`;
+
+  updateWatchlistButtonState();
+
+  $("grahamMultVal").textContent = $("grahamMultInput").value;
+  $("fairValueTag").textContent = `Blended Fair Value: ${cur}${ai.blended_fair_value ?? "N/A"} (MoS: ${ai.margin_of_safety_pct ?? "N/A"}%)`;
+
+  const eBadge = $("entryTimingBadge");
+  eBadge.textContent = ai.entry_timing;
+  eBadge.className = `badge bg-${ai.entry_badge}`;
+
+  $("aiGrahamText").textContent = ai.graham_take;
+  $("aiBuffettText").textContent = ai.buffett_take;
+  $("aiLynchText").textContent = ai.lynch_take;
+
+  renderMainScreenerChart();
+  renderProjectionChart(cur, forecast);
+  renderProjectionTable(cur, forecast.projections);
+  renderGuruCards(cur, gurus);
+  renderRatiosGrid(ratios);
+}
+
+// ============================================================================
+// 7. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
+// ============================================================================
+
+/**
+ * Slices date labels and parallel data arrays according to the selected
+ * timeframe button ("1M", "6M", "1Y", "3Y", "5Y", "10Y", or "MAX").
+ */
+function sliceByTimeframe(dates, arraysObj, tf) {
+  if (!dates || dates.length === 0 || tf === "MAX") {
+    return { dates, ...arraysObj };
+  }
+  const endDate = new Date(dates[dates.length - 1]);
+  const startDate = new Date(endDate);
+  const map = { "1M": 1, "6M": 6, "1Y": 12, "3Y": 36, "5Y": 60, "10Y": 120 };
+  startDate.setMonth(startDate.getMonth() - (map[tf] || 120));
+
+  let startIdx = dates.findIndex((d) => new Date(d) >= startDate);
+  if (startIdx < 0) startIdx = 0;
+
+  const sliced = { dates: dates.slice(startIdx) };
+  for (const [k, arr] of Object.entries(arraysObj)) {
+    sliced[k] = Array.isArray(arr) ? arr.slice(startIdx) : [];
+  }
+  return sliced;
+}
+
+/**
+ * Calculates absolute percentage return and annualized CAGR (%) between any
+ * two date-value pairs.
+ */
+function computeRangeMetrics(startDateStr, endDateStr, startVal, endVal) {
+  if (!startVal || !endVal || startVal <= 0) return null;
+  const totalPct = ((endVal - startVal) / startVal) * 100.0;
+  const d1 = new Date(startDateStr);
+  const d2 = new Date(endDateStr);
+  const years = Math.max((d2 - d1) / (1000 * 60 * 60 * 24 * 365.25), 1 / 365.25);
+  const cagr = years >= 1.0 ? (((endVal / startVal) ** (1.0 / years) - 1.0) * 100.0) : null;
+  return {
+    totalPct: totalPct.toFixed(1),
+    cagr: cagr !== null ? cagr.toFixed(1) : null,
+    years: years.toFixed(1),
+  };
+}
+
+/**
+ * Updates the top Return / CAGR readout badge when the user toggles the
+ * "Return" button on the chart toolbar.
+ */
+function updatePeriodReturnPill(dates, values) {
+  const pill = $("periodReturnReadout");
+  if (!showReturnBanner || !dates || dates.length < 2) {
+    pill.classList.add("d-none");
+    return;
+  }
+  const validPairs = dates
+    .map((d, i) => ({ d, v: values[i] }))
+    .filter((p) => p.v !== null && p.v !== undefined);
+  if (validPairs.length < 2) {
+    pill.classList.add("d-none");
+    return;
+  }
+  const first = validPairs[0];
+  const last = validPairs[validPairs.length - 1];
+  const m = computeRangeMetrics(first.d, last.d, first.v, last.v);
+  if (!m) {
+    pill.classList.add("d-none");
+    return;
+  }
+  const isPos = parseFloat(m.totalPct) >= 0;
+  pill.className = `badge bg-dark border border-secondary fs-6 ms-1 ${isPos ? "text-success" : "text-danger"}`;
+  pill.textContent = `${isPos ? "↗" : "↘"} ${m.totalPct}%${m.cagr !== null ? `  |  ${m.cagr}% CAGR` : ` in ${activeTimeframe}`}`;
+  pill.classList.remove("d-none");
+}
+
+/**
+ * Chart.js plugin that draws a crisp vertical dashed crosshair line tracking
+ * the mouse X position during hover and clears immediately on mouse leave.
+ */
+const hoverCrosshairPlugin = {
+  id: "hoverCrosshair",
+  afterDatasetsDraw(chart) {
+    const { ctx, chartArea } = chart;
+    if (!chartArea || chart._hoverX === undefined || chart._hoverX === null) return;
+    const x = chart._hoverX;
+    if (x < chartArea.left || x > chartArea.right) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = "#94a3b8";
+    ctx.moveTo(x, chartArea.top);
+    ctx.lineTo(x, chartArea.bottom);
+    ctx.stroke();
+    ctx.restore();
+  },
+};
+
+/**
+ * Computes the statistical median of non-null numeric values in an array.
+ */
+function computeMedian(arr) {
+  const nums = (arr || [])
+    .filter((v) => v !== null && v !== undefined && !Number.isNaN(v))
+    .sort((a, b) => a - b);
+  if (nums.length === 0) return null;
+  const mid = Math.floor(nums.length / 2);
+  return nums.length % 2 !== 0 ? nums[mid] : +((nums[mid - 1] + nums[mid]) / 2).toFixed(2);
+}
+
+/**
+ * Renders Screener-style interactive checkboxes below the main chart canvas so
+ * individual datasets can be toggled on or off dynamically.
+ */
+function renderSeriesCheckboxes(chart) {
+  const box = $("chartSeriesCheckboxes");
+  if (!box) return;
+  box.innerHTML = "";
+  chart.data.datasets.forEach((ds, idx) => {
+    const visible = chart.isDatasetVisible(idx);
+    const color = Array.isArray(ds.borderColor)
+      ? ds.borderColor[0]
+      : ds.borderColor || ds.backgroundColor || "#818cf8";
+    const labelEl = document.createElement("label");
+    labelEl.className = "d-inline-flex align-items-center gap-1 small user-select-none";
+    labelEl.style.cursor = "pointer";
+    labelEl.innerHTML = `
+      <input type="checkbox" class="form-check-input mt-0" ${visible ? "checked" : ""}
+             style="accent-color: ${color}; cursor: pointer;" />
+      <span>${ds.label}</span>
+    `;
+    labelEl.querySelector("input").addEventListener("change", (e) => {
+      chart.setDatasetVisibility(idx, e.target.checked);
+      chart.update();
+    });
+    box.appendChild(labelEl);
+  });
+}
+
+/**
+ * Builds and renders the primary Screener-style multi-metric chart.
+ */
+function renderMainScreenerChart() {
+  if (!lastData) return;
+  if (charts.screenerMain) charts.screenerMain.destroy();
+  $("dragRangeBanner").classList.add("d-none");
+  $("dragHighlightBox").classList.add("d-none");
+
+  const cur = lastData.meta.currency;
+  const pc = lastData.forecast.price_chart || {};
+  const hs = lastData.historical_series || {};
+  const isLight = document.documentElement.getAttribute("data-theme") === "white";
+  const tickColor = isLight ? "#334155" : "#cbd5e1";
+
+  let labels = [];
+  let datasets = [];
+  let primaryValues = [];
+  let showRightAxis = activeChartMode === "price" || activeChartMode === "pe";
+
+  if (activeChartMode === "price") {
+    const sliced = sliceByTimeframe(
+      pc.dates || [],
+      { close: pc.close, dma50: pc.dma50, dma200: pc.dma200, volume: pc.volume },
+      activeTimeframe
+    );
+    labels = sliced.dates;
+    primaryValues = sliced.close || [];
+    datasets = [
+      { type: "line", label: `Price (${cur})`, data: sliced.close, borderColor: "#818cf8", borderWidth: 2, pointRadius: 0, yAxisID: "y" },
+      { type: "line", label: "50 DMA", data: sliced.dma50, borderColor: "#f59e0b", borderWidth: 1.3, pointRadius: 0, yAxisID: "y" },
+      { type: "line", label: "200 DMA", data: sliced.dma200, borderColor: "#10b981", borderWidth: 1.5, pointRadius: 0, yAxisID: "y" },
+      { type: "bar", label: "Volume", data: sliced.volume, backgroundColor: "rgba(99, 102, 241, 0.25)", yAxisID: "y1" },
+    ];
+  } else {
+    const yrs = hs.years || [];
+    const tfYearsMap = { "1M": 2, "6M": 2, "1Y": 2, "3Y": 3, "5Y": 5, "10Y": 10, "MAX": yrs.length };
+    const takeN = Math.min(tfYearsMap[activeTimeframe] || yrs.length, yrs.length);
+    const startIdx = Math.max(yrs.length - takeN, 0);
+    labels = yrs.slice(startIdx);
+    const sliceArr = (arr) => (Array.isArray(arr) ? arr.slice(startIdx) : []);
+
+    const makeMedianDataset = (vals, labelPrefix, axisId = "y") => {
+      const med = computeMedian(vals);
+      if (med === null) return null;
+      return {
+        type: "line",
+        label: `Median ${labelPrefix} = ${med}`,
+        data: labels.map(() => med),
+        borderColor: "#94a3b8",
+        borderDash: [5, 5],
+        borderWidth: 1.5,
+        pointRadius: 0,
+        yAxisID: axisId,
+      };
+    };
+
+    if (activeChartMode === "pe") {
+      primaryValues = sliceArr(hs.pe_history);
+      const epsBars = sliceArr(hs.eps);
+      const medDs = makeMedianDataset(primaryValues, "PE", "y");
+      datasets = [
+        { type: "line", label: "PE", data: primaryValues, borderColor: "#818cf8", borderWidth: 2.2, tension: 0.2, yAxisID: "y" },
+        ...(medDs ? [medDs] : []),
+        { type: "bar", label: `EPS (${cur})`, data: epsBars, backgroundColor: "rgba(99, 102, 241, 0.28)", borderRadius: 3, yAxisID: "y1" },
+      ];
+    } else if (activeChartMode === "pb") {
+      primaryValues = sliceArr(hs.pb_history);
+      const medDs = makeMedianDataset(primaryValues, "P/B");
+      datasets = [
+        { type: "line", label: "Price to Book", data: primaryValues, borderColor: "#38bdf8", borderWidth: 2.2, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "ev_ebitda") {
+      primaryValues = sliceArr(hs.ev_ebitda_history);
+      const medDs = makeMedianDataset(primaryValues, "EV/EBITDA");
+      datasets = [
+        { type: "line", label: "EV / EBITDA", data: primaryValues, borderColor: "#f59e0b", borderWidth: 2.2, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "mcap_sales") {
+      primaryValues = sliceArr(hs.mcap_sales_history);
+      const medDs = makeMedianDataset(primaryValues, "MCap/Sales");
+      datasets = [
+        { type: "line", label: "Market Cap / Sales", data: primaryValues, borderColor: "#10b981", borderWidth: 2.2, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "sales_margin") {
+      primaryValues = sliceArr(hs.sales);
+      showRightAxis = true;
+      datasets = [
+        { type: "bar", label: "Sales", data: primaryValues, backgroundColor: "rgba(168, 85, 247, 0.55)", yAxisID: "y1" },
+        { type: "bar", label: "Net Profit", data: sliceArr(hs.net_profit), backgroundColor: "rgba(34, 197, 94, 0.7)", yAxisID: "y1" },
+        { type: "line", label: "OPM %", data: sliceArr(hs.opm), borderColor: "#fbbf24", borderWidth: 2, yAxisID: "y" },
+      ];
+    } else if (activeChartMode === "debt") {
+      primaryValues = sliceArr(hs.debt);
+      const medDs = makeMedianDataset(primaryValues, "Debt");
+      datasets = [
+        { type: "bar", label: `Total Debt (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(239, 68, 68, 0.65)" },
+        { type: "line", label: `Reserves (${cur} Cr)`, data: sliceArr(hs.reserves), borderColor: "#22c55e", borderWidth: 2.3, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "debt_equity") {
+      primaryValues = sliceArr(hs.debt_to_equity);
+      const medDs = makeMedianDataset(primaryValues, "D/E");
+      datasets = [
+        { type: "line", label: "Debt to Equity", data: primaryValues, borderColor: "#f87171", borderWidth: 2.2, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "cash_reserves") {
+      primaryValues = sliceArr(hs.reserves);
+      const medDs = makeMedianDataset(primaryValues, "Reserves");
+      datasets = [
+        { type: "line", label: `Reserves (${cur} Cr)`, data: primaryValues, borderColor: "#22c55e", borderWidth: 2.4, tension: 0.2 },
+        { type: "line", label: `Cash & Equivalents (${cur} Cr)`, data: sliceArr(hs.cash_reserves), borderColor: "#38bdf8", borderWidth: 2.2, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
+      ];
+    }
+  }
+
+  const hasValidData = primaryValues && primaryValues.some((v) => v !== null && v !== undefined && !Number.isNaN(v));
+  $("mainChartNoData").classList.toggle("d-none", hasValidData);
+  updatePeriodReturnPill(labels, primaryValues);
+
+  const scales = {
+    x: { ticks: { color: tickColor, maxTicksLimit: 10 }, grid: { display: false } },
+    y: { beginAtZero: true, position: showRightAxis ? "right" : "left", ticks: { color: tickColor } },
+  };
+  if (showRightAxis) {
+    scales.y1 = { beginAtZero: true, position: "left", grid: { drawOnChartArea: false }, ticks: { color: tickColor } };
+  }
+
+  charts.screenerMain = new Chart($("screenerMainChart"), {
+    data: { labels, datasets },
+    plugins: [hoverCrosshairPlugin],
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      onHover: (event, _elements, chart) => {
+        if (event && event.x !== null) {
+          chart._hoverX = event.x;
+          chart.draw();
+        }
+      },
+      plugins: {
+        legend: { display: false },
+      },
+      scales,
+    },
+  });
+
+  renderSeriesCheckboxes(charts.screenerMain);
+}
+
+$("mainChartWrapper").addEventListener("mouseleave", () => {
+  if (charts.screenerMain) {
+    charts.screenerMain._hoverX = null;
+    charts.screenerMain.draw();
+  }
+});
+
+document.querySelectorAll(".tf-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tf-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeTimeframe = btn.dataset.tf;
+    renderMainScreenerChart();
+    sendTelemetry("CHART_TIMEFRAME_CHANGED", { timeframe: activeTimeframe, mode: activeChartMode });
+  });
+});
+
+document.querySelectorAll(".chart-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".chart-mode-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeChartMode = btn.dataset.mode;
+    renderMainScreenerChart();
+    sendTelemetry("CHART_MODE_SWITCHED", { mode: activeChartMode });
+  });
+});
+
+$("returnToggleBtn").addEventListener("click", () => {
+  showReturnBanner = !showReturnBanner;
+  $("returnToggleBtn").classList.toggle("active", showReturnBanner);
+  renderMainScreenerChart();
+});
+
+/**
+ * Click-and-drag X-to-Y CAGR measurement across the main chart.
+ */
+(function initChartDragSelection() {
+  const wrapper = $("mainChartWrapper");
+  const box = $("dragHighlightBox");
+  const banner = $("dragRangeBanner");
+  let isDragging = false;
+  let startX = 0;
+
+  wrapper.addEventListener("mousedown", (e) => {
+    if (!charts.screenerMain) return;
+    const rect = wrapper.getBoundingClientRect();
+    startX = e.clientX - rect.left;
+    isDragging = true;
+    box.classList.add("d-none");
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!isDragging || !charts.screenerMain) return;
+    const rect = wrapper.getBoundingClientRect();
+    const currX = Math.max(0, Math.min(e.clientX - rect.left, rect.width));
+    const width = Math.abs(currX - startX);
+    if (width < 8) return;
+
+    const left = Math.min(startX, currX);
+    box.style.left = `${left}px`;
+    box.style.width = `${width}px`;
+    box.classList.remove("d-none");
+
+    const chart = charts.screenerMain;
+    const xScale = chart.scales.x;
+    if (!xScale) return;
+
+    const idx1 = Math.max(0, Math.min(xScale.getValueForPixel(left), chart.data.labels.length - 1));
+    const idx2 = Math.max(0, Math.min(xScale.getValueForPixel(left + width), chart.data.labels.length - 1));
+    if (idx2 > idx1) {
+      const d1 = chart.data.labels[idx1];
+      const d2 = chart.data.labels[idx2];
+      const v1 = chart.data.datasets[0].data[idx1];
+      const v2 = chart.data.datasets[0].data[idx2];
+      const m = computeRangeMetrics(d1, d2, v1, v2);
+      if (m) {
+        const pos = parseFloat(m.totalPct) >= 0;
+        banner.innerHTML = `${d1} → ${d2} &nbsp;|&nbsp; <span class="${pos ? "text-success" : "text-danger"} fw-bold">${pos ? "↗" : "↘"} ${m.totalPct}%</span>${m.cagr !== null ? ` &nbsp;|&nbsp; <strong>${m.cagr}% CAGR</strong>` : ""}`;
+        banner.classList.remove("d-none");
+      }
+    }
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (isDragging) {
+      isDragging = false;
+      if (!box.classList.contains("d-none") && !banner.classList.contains("d-none")) {
+        sendTelemetry("DRAG_CAGR_MEASURED", { summary: banner.textContent.trim(), mode: activeChartMode });
+      }
+    }
+  });
+})();
+
+// ============================================================================
+// 8. 10/20-YEAR SHARE PRICE PROJECTION CHART & COMPOUNDING TABLE
+// ============================================================================
+
+function renderProjectionChart(cur, forecast) {
+  if (charts.projChart) charts.projChart.destroy();
+  const pr = forecast.projections;
+  const assump = forecast.assumptions;
+  const isLight = document.documentElement.getAttribute("data-theme") === "white";
+  const tickColor = isLight ? "#334155" : "#cbd5e1";
+
+  $("projAssumptionsTag").textContent = `Applied Growth: ${assump.applied_growth_pct}%/yr | Terminal P/E: ${assump.terminal_pe_used}x`;
+  const hasProj = pr.price_base && pr.price_base.some((v) => v > 0);
+  $("projChartNoData").classList.toggle("d-none", hasProj);
+
+  charts.projChart = new Chart($("priceProjectionChart"), {
+    type: "line",
+    data: {
+      labels: pr.years.map((y) => `Yr ${y}`),
+      datasets: [
+        { label: `Bull Case (${cur})`, data: pr.price_bull, borderColor: "#22c55e", borderDash: [4, 4], tension: 0.25 },
+        { label: `Base Case (${cur})`, data: pr.price_base, borderColor: "#c084fc", borderWidth: 2.5, tension: 0.25 },
+        { label: `Bear Case (${cur})`, data: pr.price_bear, borderColor: "#ef4444", borderDash: [4, 4], tension: 0.25 },
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { labels: { color: tickColor } } },
+      scales: { x: { ticks: { color: tickColor } }, y: { beginAtZero: true, ticks: { color: tickColor } } },
+    },
+  });
+}
+
+function renderProjectionTable(cur, pr) {
+  const tbody = $("projectionTableBody");
+  tbody.innerHTML = "";
+  pr.years.forEach((yr, idx) => {
+    tbody.innerHTML += `
+      <tr>
+        <td>Year ${yr}</td>
+        <td class="fw-semibold text-accent">${cur}${pr.price_base[idx]}</td>
+        <td>${cur}${pr.eps[idx]}</td>
+        <td>${cur}${pr.bvps[idx]}</td>
+        <td>${cur}${pr.sales_per_share[idx]}</td>
+      </tr>`;
+  });
+}
+
+// ============================================================================
+// 9. SEPARATE GURU EVALUATIONS, 78-RATIO GRID & RATIO GUIDE MODAL
+// ============================================================================
+
+function renderGuruCards(cur, gurus) {
+  const configs = [
+    {
+      title: "Benjamin Graham (Deep Value)",
+      color: "info",
+      score: gurus.graham.score,
+      metrics: `Graham No: <strong>${cur}${gurus.graham.graham_number ?? "N/A"}</strong> | Intrinsic: <strong>${cur}${gurus.graham.intrinsic_value ?? "N/A"}</strong> | NCAVPS: <strong>${cur}${gurus.graham.ncavps ?? "N/A"}</strong>`,
+      checks: gurus.graham.checks,
+    },
+    {
+      title: "Warren Buffett (Moat & Quality)",
+      color: "warning",
+      score: gurus.buffett.score,
+      metrics: `Owner Earnings: <strong>${gurus.buffett.owner_earnings}</strong> | FCF Yield: <strong>${gurus.buffett.fcf_yield_pct ?? "N/A"}%</strong> | CFO/PAT: <strong>${gurus.buffett.cfo_to_pat ?? "N/A"}</strong>`,
+      checks: gurus.buffett.checks,
+    },
+    {
+      title: `Peter Lynch (${gurus.lynch.classification.category})`,
+      color: "success",
+      score: gurus.lynch.score,
+      metrics: `PEGY: <strong>${gurus.lynch.pegy_ratio ?? "N/A"}</strong> | Net Cash/Sh: <strong>${cur}${gurus.lynch.net_cash_per_share}</strong>`,
+      checks: gurus.lynch.checks,
+    },
+  ];
+
+  const row = $("guruCardsRow");
+  row.innerHTML = "";
+  configs.forEach((g) => {
+    const listHtml = g.checks
+      .map(
+        (c) => `
+        <li class="list-group-item bg-transparent border-secondary-subtle d-flex justify-content-between align-items-center px-0 py-1 small" style="color: inherit;">
+          <span>${c.passed ? "✅" : "❌"} ${c.rule}</span>
+          <span class="badge bg-dark border border-secondary">${c.value ?? "N/A"}</span>
+        </li>`
+      )
+      .join("");
+
+    row.innerHTML += `
+      <div class="col-lg-4">
+        <div class="card glass-card h-100">
+          <div class="card-header border-secondary-subtle d-flex justify-content-between align-items-center">
+            <span class="fw-bold text-${g.color}">${g.title}</span>
+            <span class="badge bg-${g.color} text-dark fw-bold">${g.score}/100</span>
+          </div>
+          <div class="card-body">
+            <div class="small text-muted-custom mb-2">${g.metrics}</div>
+            <ul class="list-group list-group-flush">${listHtml}</ul>
+          </div>
+        </div>
+      </div>`;
+  });
+}
+
+/**
+ * Opens the Ratio Guide Bootstrap modal displaying the live stock value,
+ * formula, purpose, ideal benchmark, and worked example for a specific ratio.
+ *
+ * @param {string} label - Ratio title
+ * @param {string|null} currentVal - Current computed value for the active stock
+ */
+window.openRatioModal = function (label, currentVal = null) {
+  const info = typeof getRatioExplanation === "function" ? getRatioExplanation(label) : null;
+  if (!info) return;
+
+  $("guideModalTitle").textContent = label;
+  $("guideModalBody").innerHTML = `
+    ${currentVal !== null ? `<div class="alert alert-dark border-secondary py-2 mb-3">Current Stock Value: <strong class="text-accent">${currentVal}</strong></div>` : ""}
+    <div class="mb-3">
+      <div class="small text-uppercase text-muted-custom fw-bold">Formula</div>
+      <div class="p-2 rounded bg-dark border border-secondary font-monospace small mt-1 text-light">${info.formula}</div>
+    </div>
+    <div class="mb-3">
+      <div class="small text-uppercase text-muted-custom fw-bold">Purpose &amp; How to Use It</div>
+      <p class="mb-0 mt-1">${info.purpose}</p>
+    </div>
+    <div class="mb-3">
+      <div class="small text-uppercase text-muted-custom fw-bold">Ideal Benchmark</div>
+      <p class="mb-0 mt-1 text-info">${info.benchmark}</p>
+    </div>
+    <div>
+      <div class="small text-uppercase text-muted-custom fw-bold">Worked Example</div>
+      <div class="p-2 rounded bg-dark border border-secondary-subtle small mt-1 text-light">${info.example}</div>
+    </div>
+  `;
+  new bootstrap.Modal($("ratioGuideModal")).show();
+  sendTelemetry("RATIO_GUIDE_VIEWED", { ratio: label });
+};
+
+/**
+ * Opens the full searchable 78-Ratio Encyclopedia modal from the navbar button.
+ */
+$("openGuideModalBtn")?.addEventListener("click", () => {
+  if (typeof RATIOS_GUIDE === "undefined") return;
+  $("guideModalTitle").textContent = "📘 78-Ratio Encyclopedia & Reference Guide";
+
+  const renderGuideList = (query = "") => {
+    const q = query.toLowerCase().trim();
+    const entries = Object.entries(RATIOS_GUIDE).filter(
+      ([title, item]) =>
+        !q ||
+        title.toLowerCase().includes(q) ||
+        item.purpose.toLowerCase().includes(q) ||
+        item.formula.toLowerCase().includes(q)
+    );
+    $("guideListContainer").innerHTML = entries
+      .map(
+        ([title, item]) => `
+        <div class="mb-3 pb-3 border-bottom border-secondary-subtle">
+          <h6 class="fw-bold text-info mb-1">${title}</h6>
+          <div class="small font-monospace mb-1"><strong>Formula:</strong> ${item.formula}</div>
+          <div class="small mb-1"><strong>Purpose:</strong> ${item.purpose}</div>
+          <div class="small text-success mb-1"><strong>Benchmark:</strong> ${item.benchmark}</div>
+          <div class="small text-muted-custom"><strong>Example:</strong> ${item.example}</div>
+        </div>`
+      )
+      .join("") || `<div class="text-muted-custom small">No matching ratio found.</div>`;
+  };
+
+  $("guideModalBody").innerHTML = `
+    <input type="text" id="modalGuideSearchInput" class="form-control form-control-sm form-control-themed mb-3"
+           placeholder="Search any of the 78 ratios (e.g., Graham, ROIC, Altman, Piotroski, PEG)..." />
+    <div id="guideListContainer"></div>
+  `;
+  renderGuideList("");
+  $("modalGuideSearchInput").addEventListener("input", (e) => renderGuideList(e.target.value));
+
+  new bootstrap.Modal($("ratioGuideModal")).show();
+  sendTelemetry("FULL_RATIO_GUIDE_OPENED");
+});
+
+/**
+ * Renders all 78 fundamental metrics filtered by active category tab and search query.
+ * Clicking any tile opens `openRatioModal()` with its formula, benchmark & example.
+ */
+function renderRatiosGrid(ratiosObj) {
+  const grid = $("ratiosGrid");
+  const filterTxt = $("ratioFilterInput").value.toLowerCase().trim();
+  grid.innerHTML = "";
+
+  Object.entries(ratiosObj).forEach(([catKey, items]) => {
+    if (activeCategory !== "all" && activeCategory !== catKey) return;
+    Object.entries(items).forEach(([label, val]) => {
+      if (filterTxt && !label.toLowerCase().includes(filterTxt)) return;
+      const displayVal = val !== null && val !== undefined ? val : "N/A";
+      const safeLabel = label.replace(/'/g, "\\'");
+      const safeVal = String(displayVal).replace(/'/g, "\\'");
+
+      grid.innerHTML += `
+        <div class="col-6 col-md-4 col-lg-3">
+          <div class="ratio-tile h-100 d-flex flex-column justify-content-between"
+               style="cursor: pointer;"
+               title="Click for formula, purpose & worked example"
+               onclick="openRatioModal('${safeLabel}', '${safeVal}')">
+            <div class="d-flex justify-content-between align-items-start gap-1">
+              <span class="small text-muted-custom">${label}</span>
+              <span class="badge bg-dark border border-secondary text-info" style="font-size: 0.65rem;">?</span>
+            </div>
+            <div class="fs-6 fw-bold mt-1">${displayVal}</div>
+          </div>
+        </div>`;
+    });
+  });
+}
+
+document.querySelectorAll("#ratioTabs .nav-link").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#ratioTabs .nav-link").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeCategory = btn.dataset.cat;
+    if (lastData) renderRatiosGrid(lastData.ratios);
+  });
+});
+
+$("ratioFilterInput").addEventListener("input", () => {
+  if (lastData) renderRatiosGrid(lastData.ratios);
+});
+
+// ============================================================================
+// 10. 3-COLOR VALUATION WATCHLIST (Green Undervalued | Yellow Fair | Red Overvalued)
+// ============================================================================
+
+function getWatchlist() {
+  return JSON.parse(localStorage.getItem("qv_watchlist_v2") || "[]");
+}
+
+function saveWatchlist(list) {
+  localStorage.setItem("qv_watchlist_v2", JSON.stringify(list));
+  $("watchlistCountBadge").textContent = list.length;
+}
+
+function syncWatchlistMetadata(data) {
+  const list = getWatchlist();
+  const idx = list.findIndex((item) => item.ticker === data.meta.ticker);
+  if (idx !== -1) {
+    list[idx] = {
+      ticker: data.meta.ticker,
+      name: data.meta.name,
+      cmp: `${data.meta.currency}${data.meta.cmp}`,
+      fairValue: `${data.meta.currency}${data.forecast.ai_advisor.blended_fair_value ?? "N/A"}`,
+      verdict: data.forecast.ai_advisor.overall_verdict,
+      badge: data.forecast.ai_advisor.verdict_badge,
+    };
+    saveWatchlist(list);
+  }
+}
+
+function updateWatchlistButtonState() {
+  if (!currentTicker) return;
+  const exists = getWatchlist().some((w) => w.ticker === currentTicker);
+  const btn = $("toggleWatchlistStockBtn");
+  btn.textContent = exists ? "★ In Watchlist (Remove)" : "+ Add to Watchlist";
+  btn.className = exists ? "btn btn-sm btn-warning text-dark fw-semibold ms-1" : "btn btn-sm btn-outline-warning ms-1";
+}
+
+$("toggleWatchlistStockBtn").addEventListener("click", () => {
+  if (!lastData) return;
+  const list = getWatchlist();
+  const idx = list.findIndex((w) => w.ticker === currentTicker);
+  if (idx !== -1) {
+    list.splice(idx, 1);
+    sendTelemetry("WATCHLIST_REMOVED", {}, currentTicker);
+  } else {
+    list.push({
+      ticker: lastData.meta.ticker,
+      name: lastData.meta.name,
+      cmp: `${lastData.meta.currency}${lastData.meta.cmp}`,
+      fairValue: `${lastData.meta.currency}${lastData.forecast.ai_advisor.blended_fair_value ?? "N/A"}`,
+      verdict: lastData.forecast.ai_advisor.overall_verdict,
+      badge: lastData.forecast.ai_advisor.verdict_badge,
+    });
+    sendTelemetry("WATCHLIST_ADDED", { verdict: lastData.forecast.ai_advisor.overall_verdict }, currentTicker);
+  }
+  saveWatchlist(list);
+  updateWatchlistButtonState();
+});
+
+function renderHomeWatchlistPreview() {
+  const list = getWatchlist();
+  $("watchlistCountBadge").textContent = list.length;
+  const box = $("homeWatchlistPreview");
+  if (list.length === 0) {
+    box.innerHTML = `<span class="text-muted-custom small">No stocks saved yet. Search any stock and click "+ Add to Watchlist".</span>`;
+    return;
+  }
+  box.innerHTML = list
+    .map(
+      (item) => `
+      <button class="btn btn-sm btn-${item.badge || "secondary"} ${item.badge === "warning" ? "text-dark" : ""} fw-semibold"
+              onclick="loadStock('${item.ticker}')">
+        ${item.name} (${item.cmp}) — ${item.verdict}
+      </button>`
+    )
+    .join("");
+}
+
+function renderFullWatchlistPage() {
+  const list = getWatchlist();
+  const container = $("watchlistCardsContainer");
+  if (list.length === 0) {
+    container.innerHTML = `<div class="col-12"><div class="alert alert-secondary">Your watchlist is empty. Search a stock and click "+ Add to Watchlist" to track its valuation color.</div></div>`;
+    return;
+  }
+  container.innerHTML = list
+    .map(
+      (item) => `
+      <div class="col-md-6 col-lg-4">
+        <div class="card border-${item.badge || "secondary"} border-2 glass-card h-100">
+          <div class="card-header bg-${item.badge || "secondary"} ${item.badge === "warning" ? "text-dark" : "text-white"} fw-bold d-flex justify-content-between">
+            <span>${item.verdict}</span>
+            <span>${item.ticker}</span>
+          </div>
+          <div class="card-body">
+            <h5 class="fw-bold mb-1">${item.name}</h5>
+            <div class="small text-muted-custom mb-3">CMP: <strong>${item.cmp}</strong> &nbsp;|&nbsp; Fair Value: <strong>${item.fairValue}</strong></div>
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-accent w-100" onclick="loadStock('${item.ticker}')">Open Full Analysis</button>
+              <button class="btn btn-sm btn-outline-danger" onclick="removeWatchlistItem('${item.ticker}')">Remove</button>
+            </div>
+          </div>
+        </div>
+      </div>`
+    )
+    .join("");
+}
+
+window.removeWatchlistItem = function (ticker) {
+  const list = getWatchlist().filter((w) => w.ticker !== ticker);
+  saveWatchlist(list);
+  renderFullWatchlistPage();
+};
+
+$("refreshWatchlistBtn").addEventListener("click", async () => {
+  const list = getWatchlist();
+  for (let i = 0; i < list.length; i++) {
+    try {
+      const res = await fetch(`/api/analyze/${encodeURIComponent(list[i].ticker)}`);
+      if (res.ok) {
+        const d = await res.json();
+        syncWatchlistMetadata(d);
+      }
+    } catch (_) {}
+  }
+  renderFullWatchlistPage();
+});
+
+// ============================================================================
+// 11. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
+// ============================================================================
+
+window.addEventListener("popstate", () => {
+  const params = new URLSearchParams(window.location.search);
+  const savedTicker = params.get("ticker");
+  const savedView = params.get("view");
+  if (savedTicker) {
+    loadStock(savedTicker, false);
+  } else if (savedView === "watchlist") {
+    showView("watchlist", false);
+  } else {
+    showView("home", false);
+  }
+});
+
+applyTheme(localStorage.getItem("qv_theme") || "purple");
+renderHomeWatchlistPreview();
+
+const initialParams = new URLSearchParams(window.location.search);
+const initialTicker = initialParams.get("ticker");
+const initialView = initialParams.get("view");
+
+if (initialTicker) {
+  loadStock(initialTicker, false);
+} else if (initialView === "watchlist") {
+  showView("watchlist", false);
+} else {
+  showView("home", false);
+}
+
+// ============================================================================
+// 12. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
+// ============================================================================
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+
+window.addEventListener("offline", () => {
+  window.location.href = "/offline.html";
+});
