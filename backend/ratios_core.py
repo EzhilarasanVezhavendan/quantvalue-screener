@@ -65,7 +65,7 @@ def compute_all_ratios(
     custom_growth: float | None = None,
     bond_yield: float = 7.0,
 ) -> dict:
-    """Computes all 78+ ratios, historical chart time-series, and forensic scores."""
+    """Computes all fundamental ratios, Free Cash Flow metrics, historical chart series, and Guru inputs."""
     info = bundle.get("info", {})
     scr = bundle.get("screener", {})
     tables = scr.get("tables", {})
@@ -97,6 +97,7 @@ def compute_all_ratios(
 
         cfo = _get_row(cf, ["Cash from Operating Activity"])
         cfi = _get_row(cf, ["Cash from Investing Activity"])
+        capex_raw = _get_row(cf, ["Fixed Assets Purchased", "Capital Expenditure"])
         net_cf = _get_row(cf, ["Net Cash Flow"])
 
         cash_eq = _get_row(bs, ["Cash Equivalents"])
@@ -165,6 +166,7 @@ def compute_all_ratios(
 
         cfo = _get_row(csh, ["Operating Cash Flow"])
         cfi = _get_row(csh, ["Investing Cash Flow"])
+        capex_raw = _get_row(csh, ["Capital Expenditure", "Purchase Of PPE"])
         net_cf = _get_row(csh, ["Changes In Cash"])
 
         market_cap = float(info.get("marketCap") or 0.0)
@@ -180,6 +182,7 @@ def compute_all_ratios(
 
     # Latest scalar values
     s_last = float(sales.dropna().iloc[-1]) if not sales.dropna().empty else 0.0
+    s_prev = float(sales.dropna().iloc[-2]) if len(sales.dropna()) >= 2 else None
     exp_last = float(expenses.dropna().iloc[-1]) if not expenses.dropna().empty else 0.0
     np_last = float(net_profit.dropna().iloc[-1]) if not net_profit.dropna().empty else 0.0
     debt_last = float(borrowings.dropna().iloc[-1]) if not borrowings.dropna().empty else 0.0
@@ -199,11 +202,23 @@ def compute_all_ratios(
     wc_last = float(working_capital.dropna().iloc[-1]) if not working_capital.dropna().empty else 0.0
     cash_last = float(cash_eq.dropna().iloc[-1]) if not cash_eq.dropna().empty else 0.0
     inv_last = float(inventory.dropna().iloc[-1]) if not inventory.dropna().empty else 0.0
+    inv_prev = float(inventory.dropna().iloc[-2]) if len(inventory.dropna()) >= 2 else None
     rec_last = float(receivables.dropna().iloc[-1]) if not receivables.dropna().empty else 0.0
     emp_last = float(emp_cost.dropna().iloc[-1]) if not emp_cost.dropna().empty else None
 
-    capex_proxy = abs(float(cfi.dropna().iloc[-1])) if not cfi.dropna().empty else 0.0
-    fcf_last = cfo_last - capex_proxy
+    # CapEx & Free Cash Flow Series (CFO - CapEx)
+    if not capex_raw.dropna().empty:
+        capex_series = capex_raw.abs()
+    elif not cfi.dropna().empty:
+        capex_series = cfi.apply(lambda v: abs(float(v)) if (pd.notna(v) and float(v) < 0) else 0.0)
+    else:
+        capex_series = pd.Series(0.0, index=cfo.index)
+
+    capex_proxy = float(capex_series.dropna().iloc[-1]) if not capex_series.dropna().empty else 0.0
+    fcf_series = cfo.subtract(capex_series, fill_value=0.0) if not cfo.empty else pd.Series(dtype=float)
+    fcf_last = float(fcf_series.dropna().iloc[-1]) if not fcf_series.dropna().empty else (cfo_last - capex_proxy)
+    fcf_margin_series = ((fcf_series / sales) * 100.0).replace([np.inf, -np.inf], np.nan) if (not fcf_series.empty and not sales.empty) else pd.Series(dtype=float)
+
     nopat_last = ebit_last * 0.75
     invested_cap = nw_last + debt_last - cash_last
 
@@ -212,7 +227,7 @@ def compute_all_ratios(
     roce_series = (ebit / capital_employed) * 100.0
     roic_series = ((ebit * 0.75) / (net_worth + borrowings - cash_eq)) * 100.0
 
-    # Valuation metrics (#1 - #18)
+    # Valuation metrics
     pe = _safe_div(cmp, latest_eps) if latest_eps > 0 else None
     pb = _safe_div(cmp, bvps) if (bvps and bvps > 0) else None
     sales_per_share = _safe_div(s_last, shares_cr)
@@ -226,6 +241,12 @@ def compute_all_ratios(
     mcap_sales = _safe_div(market_cap, s_last)
     cmp_fcf = _safe_div(market_cap, fcf_last) if fcf_last > 0 else None
     pcf = _safe_div(market_cap, cfo_last) if cfo_last > 0 else None
+    fcf_yield = _safe_div(fcf_last, market_cap, 100.0) if market_cap > 0 else None
+    fcf_margin = _safe_div(fcf_last, s_last, 100.0) if s_last > 0 else None
+    fcf_to_pat = _safe_div(fcf_last, np_last, 100.0) if np_last > 0 else None
+    capex_to_cfo = _safe_div(capex_proxy, cfo_last, 100.0) if cfo_last > 0 else None
+    fcf_g5 = _cagr(fcf_series, 5)
+    ex_cash_pe = _safe_div(ev, np_last) if (ev > 0 and np_last > 0) else None
     earnings_yield = _safe_div(ebit_last, ev, 100.0) if ev > 0 else _safe_div(latest_eps, cmp, 100.0)
     cash_mcap = _safe_div(cash_last, market_cap, 100.0)
     pb_x_pe = round(pb * pe, 2) if (pb is not None and pe is not None) else None
@@ -242,7 +263,16 @@ def compute_all_ratios(
     )
     ncavps = _safe_div(ca_last - tl_last, shares_cr)
 
-    # Profitability & Returns (#19 - #29)
+    # 10-Year Cumulative EPS Growth (Graham defensive criterion: >= 33% over 10 yrs)
+    eps_clean = eps_series.dropna()
+    eps_10y_cum_growth = None
+    if len(eps_clean) >= 6:
+        first_3_avg = float(eps_clean.iloc[:3].mean())
+        last_3_avg = float(eps_clean.iloc[-3:].mean())
+        if first_3_avg > 0:
+            eps_10y_cum_growth = round(((last_3_avg - first_3_avg) / first_3_avg) * 100.0, 2)
+
+    # Profitability & Returns
     roe = _safe_div(np_last, nw_last, 100.0)
     roce = _safe_div(ebit_last, ce_last, 100.0)
     roic = _safe_div(nopat_last, invested_cap, 100.0)
@@ -255,7 +285,7 @@ def compute_all_ratios(
     )
     npm = _safe_div(np_last, s_last, 100.0)
 
-    # Growth & Multi-year Variances (#30 - #45)
+    # Growth & Multi-year Variances
     sales_g1 = _cagr(sales, 1)
     sales_g3 = _cagr(sales, 3)
     sales_g5 = _cagr(sales, 5)
@@ -274,14 +304,18 @@ def compute_all_ratios(
     eps_v7 = _growth_variance(eps_series, 7)
     eps_v10 = _growth_variance(eps_series, 10)
 
-    # Debt & Solvency (#46 - #57)
+    inv_growth_yoy = _safe_div(inv_last - inv_prev, inv_prev, 100.0) if (inv_prev and inv_prev > 0) else None
+    sales_growth_yoy = _safe_div(s_last - s_prev, s_prev, 100.0) if (s_prev and s_prev > 0) else None
+
+    # Debt & Solvency
     de_ratio = _safe_div(debt_last, nw_last)
     debt_capacity = _safe_div(debt_last, ebitda_last)
+    debt_to_fcf = _safe_div(debt_last, fcf_last) if fcf_last > 0 else None
     debt_to_profit = _safe_div(debt_last, np_last)
     debt_plus = _safe_div(debt_last + cl_last - cash_last, ebitda_last)
     int_cov = _safe_div(ebit_last, int_last) if int_last > 0 else 99.0
 
-    # #56 Altman Z-Score
+    # Altman Z-Score
     x1 = (wc_last / ta_last) if ta_last else 0.0
     x2 = (res_last / ta_last) if ta_last else 0.0
     x3 = (ebit_last / ta_last) if ta_last else 0.0
@@ -289,7 +323,7 @@ def compute_all_ratios(
     x5 = (s_last / ta_last) if ta_last else 0.0
     altman_z = round(1.2 * x1 + 1.4 * x2 + 3.3 * x3 + 0.6 * x4 + 1.0 * x5, 2) if ta_last else None
 
-    # Liquidity, Working Capital & Efficiency (#58 - #67)
+    # Liquidity, Working Capital & Efficiency
     curr_ratio = _safe_div(ca_last, cl_last)
     inv_turnover = _safe_div(s_last, inv_last) if inv_last > 0 else None
     inv_days = _safe_div(365.0, inv_turnover) if inv_turnover else None
@@ -297,7 +331,7 @@ def compute_all_ratios(
     pay_days = _safe_div(cl_last, max(exp_last, 1.0), 365.0) if cl_last > 0 else 0.0
     ccc = round((inv_days or 0.0) + rec_days - pay_days, 1) if (inv_days is not None or rec_days > 0) else None
 
-    # #77 Piotroski F-Score (0 to 9)
+    # Piotroski F-Score (0 to 9)
     f_score = 0
     if len(net_profit.dropna()) >= 2 and len(total_assets.dropna()) >= 2 and len(cfo.dropna()) >= 2:
         roa_curr = np_last / ta_last if ta_last else 0
@@ -327,7 +361,7 @@ def compute_all_ratios(
         ):
             f_score += 1
 
-    # #78 Mohanram G-Factor (0 to 8)
+    # Mohanram G-Factor (0 to 8)
     g_factor = 0
     if (roa or 0) > 10.0:
         g_factor += 1
@@ -395,13 +429,15 @@ def compute_all_ratios(
             "Current Market Price (CMP)": round(cmp, 2),
             "52-Week High / Low": f"{bundle.get('high_52w') or 'N/A'} / {bundle.get('low_52w') or 'N/A'}",
             "Price-to-Earnings (P/E)": pe,
+            "Ex-Cash P/E Ratio": ex_cash_pe,
             "Price-to-Book (P/B)": pb,
             "Price-to-Sales (P/S)": ps,
             "PEG Ratio": peg,
             "Enterprise Value (EV)": ev,
             "EV / EBITDA": ev_ebitda,
             "Market Cap-to-Sales": mcap_sales,
-            "CMP-to-Free-Cash-Flow": cmp_fcf,
+            "CMP-to-Free-Cash-Flow (P/FCF)": cmp_fcf,
+            "Free Cash Flow Yield (%)": fcf_yield,
             "Price-to-Cash-Flow (P/CF)": pcf,
             "Earnings Yield (%)": earnings_yield,
             "Cash-to-Market-Cap (%)": cash_mcap,
@@ -421,6 +457,7 @@ def compute_all_ratios(
             "Return on Assets - ROA (%)": roa,
             "Operating Profit Margin - OPM (%)": opm,
             "Net Profit Margin - NPM (%)": npm,
+            "Free Cash Flow Margin (%)": fcf_margin,
             "ROE 3-Year Avg (%)": _avg_last_n(roe_series, 3),
             "ROCE 3-Year Avg (%)": _avg_last_n(roce_series, 3),
             "ROIC 3-Year Avg (%)": _avg_last_n(roic_series, 3),
@@ -439,6 +476,8 @@ def compute_all_ratios(
             "Profit Growth 5-Year Variance": prof_v5,
             "Profit Growth 7-Year Variance": prof_v7,
             "EPS Growth 5-Year CAGR (%)": eps_g5,
+            "EPS 10-Year Cumulative Growth (%)": eps_10y_cum_growth,
+            "Free Cash Flow 5-Year CAGR (%)": fcf_g5,
             "EPS Variance 3-Year": eps_v3,
             "EPS Variance 5-Year": eps_v5,
             "EPS Variance 7-Year": eps_v7,
@@ -448,6 +487,7 @@ def compute_all_ratios(
             "Total Debt": round(debt_last, 2),
             "Debt-to-Equity Ratio": de_ratio,
             "Debt Capacity Ratio (Debt/EBITDA)": debt_capacity,
+            "Debt Payoff Years (Debt/FCF)": debt_to_fcf,
             "Debt-to-Profit Ratio": debt_to_profit,
             "DebtPlus Ratio": debt_plus,
             "Debt (3 Years Back)": _past_val(borrowings, 3),
@@ -459,6 +499,12 @@ def compute_all_ratios(
             "Promoter Pledge (%)": pledge_pct,
         },
         "efficiency_cashflow": {
+            "Free Cash Flow (FCF)": round(fcf_last, 2),
+            "Cash Flow from Operations (CFO)": round(cfo_last, 2),
+            "Capital Expenditure (CapEx)": round(capex_proxy, 2),
+            "FCF to Net Profit Conversion (%)": fcf_to_pat,
+            "CapEx to CFO Intensity (%)": capex_to_cfo,
+            "Net Cash Flow": round(ncf_last, 2),
             "Current Ratio": curr_ratio,
             "Working Capital (Current)": round(wc_last, 2),
             "Previous Year Working Capital": _past_val(working_capital, 1),
@@ -469,8 +515,6 @@ def compute_all_ratios(
             "Cash Conversion Cycle (Days)": ccc,
             "Inventory Turnover Ratio": inv_turnover,
             "Inventory Days": inv_days,
-            "Cash Flow from Operations (CFO)": round(cfo_last, 2),
-            "Net Cash Flow": round(ncf_last, 2),
             "Total Assets": round(ta_last, 2),
             "Reserves": round(res_last, 2),
             "Employee Cost": round(emp_last, 2) if emp_last is not None else "N/A",
@@ -487,12 +531,15 @@ def compute_all_ratios(
         "bvps": float(bvps) if bvps else 0.0,
         "sales_per_share": sales_per_share or 0.0,
         "pe": pe,
+        "ex_cash_pe": ex_cash_pe,
         "pb": pb,
         "peg": peg,
         "pb_x_pe": pb_x_pe,
         "graham_number": graham_number,
         "intrinsic_val": intrinsic_val,
         "ncavps": ncavps,
+        "earnings_yield": earnings_yield,
+        "bond_yield": bond_yield,
         "roe": roe,
         "roe_3y": _avg_last_n(roe_series, 3),
         "roce": roce,
@@ -502,6 +549,7 @@ def compute_all_ratios(
         "opm": opm,
         "npm": npm,
         "de_ratio": de_ratio,
+        "debt_to_fcf": debt_to_fcf,
         "curr_ratio": curr_ratio,
         "int_cov": int_cov,
         "altman_z": altman_z,
@@ -511,12 +559,18 @@ def compute_all_ratios(
         "sales_g5": sales_g5,
         "prof_g5": prof_g5,
         "eps_g5": eps_g5,
+        "eps_10y_cum_growth": eps_10y_cum_growth,
         "eps_v10": eps_v10,
         "bv_g5": _cagr(net_worth, 5),
         "cfo_last": cfo_last,
         "np_last": np_last,
-        "fcf_last": fcf_last,
-        "capex_proxy": capex_proxy,
+        "fcf_last": round(fcf_last, 2),
+        "fcf_yield": fcf_yield,
+        "fcf_margin": fcf_margin,
+        "fcf_to_pat": fcf_to_pat,
+        "cmp_fcf": cmp_fcf,
+        "fcf_g5": fcf_g5,
+        "capex_proxy": round(capex_proxy, 2),
         "dep_last": dep_last,
         "wc_last": wc_last,
         "wc_prev": _past_val(working_capital, 1) or wc_last,
@@ -526,12 +580,18 @@ def compute_all_ratios(
         "market_cap": market_cap,
         "div_yield": div_yield,
         "inv_days": inv_days,
+        "inv_growth_yoy": inv_growth_yoy,
+        "sales_growth_yoy": sales_growth_yoy,
         "series": {
             "years": year_labels,
             "sales": _align_series(sales),
             "net_profit": _align_series(net_profit),
             "opm": _align_series(opm_series),
             "eps": _align_series(eps_series),
+            "cfo": _align_series(cfo),
+            "capex": _align_series(capex_series),
+            "fcf": _align_series(fcf_series),
+            "fcf_margin": _align_series(fcf_margin_series),
             "debt": _align_series(borrowings),
             "debt_to_equity": _align_series(de_series),
             "cash_reserves": _align_series(cash_eq),

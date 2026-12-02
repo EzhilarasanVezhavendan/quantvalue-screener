@@ -365,12 +365,15 @@
               <button type="button" class="btn chart-mode-btn active" data-mode="price">Price</button>
               <button type="button" class="btn chart-mode-btn" data-mode="pe">PE Ratio</button>
             </div>
-            <div class="dropdown">
+          <div class="dropdown">
               <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
                       style="color: var(--text-main); border-color: var(--border-subtle);">
                 More Charts
               </button>
               <ul class="dropdown-menu dropdown-menu-end shadow theme-dropdown">
+                <li><button class="dropdown-item chart-mode-btn" data-mode="fcf_margin">Free Cash Flow &amp; FCF Margin</button></li>
+                <li><button class="dropdown-item chart-mode-btn" data-mode="cfo_capex">Operating Cash Flow vs. CapEx</button></li>
+                <li><hr class="dropdown-divider border-secondary-subtle"></li>
                 <li><button class="dropdown-item chart-mode-btn" data-mode="sales_margin">Sales &amp; Margin</button></li>
                 <li><button class="dropdown-item chart-mode-btn" data-mode="ev_ebitda">EV / EBITDA</button></li>
                 <li><button class="dropdown-item chart-mode-btn" data-mode="pb">Price to Book (P/B)</button></li>

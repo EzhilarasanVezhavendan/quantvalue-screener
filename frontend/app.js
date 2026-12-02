@@ -112,7 +112,26 @@ function applyTheme(themeName) {
   if (lastData) {
     renderMainScreenerChart();
     renderProjectionChart(lastData.meta.currency, lastData.forecast);
-  }
+  } else if (activeChartMode === "fcf_margin") {
+      primaryValues = sliceArr(hs.fcf);
+      showRightAxis = true;
+      const medDs = makeMedianDataset(primaryValues, "FCF", "y1");
+      datasets = [
+        { type: "bar", label: `Free Cash Flow (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(34, 197, 94, 0.72)", borderRadius: 3, yAxisID: "y1" },
+        { type: "line", label: "FCF Margin %", data: sliceArr(hs.fcf_margin), borderColor: "#38bdf8", borderWidth: 2.2, tension: 0.2, yAxisID: "y" },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "cfo_capex") {
+      primaryValues = sliceArr(hs.cfo);
+      const medDs = makeMedianDataset(primaryValues, "CFO");
+      datasets = [
+        { type: "bar", label: `Operating Cash Flow (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(129, 140, 248, 0.72)", borderRadius: 3 },
+        { type: "bar", label: `CapEx (${cur} Cr)`, data: sliceArr(hs.capex), backgroundColor: "rgba(245, 158, 11, 0.72)", borderRadius: 3 },
+        { type: "line", label: `Free Cash Flow (${cur} Cr)`, data: sliceArr(hs.fcf), borderColor: "#22c55e", borderWidth: 2.3, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
+      ];
+  
+}
 }
 
 document.querySelectorAll(".theme-option").forEach((btn) => {
@@ -795,21 +814,21 @@ function renderGuruCards(cur, gurus) {
       title: "Benjamin Graham (Deep Value)",
       color: "info",
       score: gurus.graham.score,
-      metrics: `Graham No: <strong>${cur}${gurus.graham.graham_number ?? "N/A"}</strong> | Intrinsic: <strong>${cur}${gurus.graham.intrinsic_value ?? "N/A"}</strong> | NCAVPS: <strong>${cur}${gurus.graham.ncavps ?? "N/A"}</strong>`,
+      metrics: `Graham No: <strong>${cur}${gurus.graham.graham_number ?? "N/A"}</strong> | Intrinsic: <strong>${cur}${gurus.graham.intrinsic_value ?? "N/A"}</strong> | NCAVPS: <strong>${cur}${gurus.graham.ncavps ?? "N/A"}</strong> | FCF Yield: <strong>${gurus.graham.fcf_yield_pct ?? "N/A"}%</strong>`,
       checks: gurus.graham.checks,
     },
     {
       title: "Warren Buffett (Moat & Quality)",
       color: "warning",
       score: gurus.buffett.score,
-      metrics: `Owner Earnings: <strong>${gurus.buffett.owner_earnings}</strong> | FCF Yield: <strong>${gurus.buffett.fcf_yield_pct ?? "N/A"}%</strong> | CFO/PAT: <strong>${gurus.buffett.cfo_to_pat ?? "N/A"}</strong>`,
+      metrics: `Owner Earnings: <strong>${gurus.buffett.owner_earnings}</strong> | FCF: <strong>${gurus.buffett.fcf_last ?? "N/A"}</strong> | FCF Yield: <strong>${gurus.buffett.fcf_yield_pct ?? "N/A"}%</strong> | FCF/PAT: <strong>${gurus.buffett.fcf_to_pat_pct ?? "N/A"}%</strong>`,
       checks: gurus.buffett.checks,
     },
     {
       title: `Peter Lynch (${gurus.lynch.classification.category})`,
       color: "success",
       score: gurus.lynch.score,
-      metrics: `PEGY: <strong>${gurus.lynch.pegy_ratio ?? "N/A"}</strong> | Net Cash/Sh: <strong>${cur}${gurus.lynch.net_cash_per_share}</strong>`,
+      metrics: `PEGY: <strong>${gurus.lynch.pegy_ratio ?? "N/A"}</strong> | Ex-Cash P/E: <strong>${gurus.lynch.ex_cash_pe ?? "N/A"}</strong> | P/FCF: <strong>${gurus.lynch.price_to_fcf ?? "N/A"}</strong> | Net Cash/Sh: <strong>${cur}${gurus.lynch.net_cash_per_share}</strong>`,
       checks: gurus.lynch.checks,
     },
   ];
@@ -842,7 +861,6 @@ function renderGuruCards(cur, gurus) {
       </div>`;
   });
 }
-
 /**
  * Opens the Ratio Guide Bootstrap modal displaying the live stock value,
  * formula, purpose, ideal benchmark, and worked example for a specific ratio.
