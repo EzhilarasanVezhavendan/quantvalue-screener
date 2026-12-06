@@ -1395,45 +1395,33 @@ $("refreshWatchlistBtn").addEventListener("click", async () => {
   renderFullWatchlistPage();
 });
 
+
+
 // ============================================================================
-// EXPORT / DOWNLOAD REPORT (CSV & PRINT-TO-PDF EQUITY RESEARCH REPORT)
+// DIRECT ONE-CLICK PDF REPORT GENERATOR (Single Stock & Comparison)
 // ============================================================================
 
-$("downloadCsvReportBtn")?.addEventListener("click", () => {
-  if (!lastData) return;
-  const { meta, ratios, gurus, sector_analysis, forecast } = lastData;
-  const rows = [
-    ["Company", meta.name],
-    ["Ticker", meta.ticker],
-    ["Sector / Industry", `${meta.sector} / ${meta.industry}`],
-    ["Current Market Price", `${meta.currency}${meta.cmp}`],
-    ["Blended Fair Value", `${meta.currency}${forecast.ai_advisor.blended_fair_value ?? "N/A"}`],
-    ["Overall Verdict", forecast.ai_advisor.overall_verdict],
-    ["Sector Fit Score", `${sector_analysis?.score ?? "N/A"}/100`],
-    ["Graham Score", `${gurus.graham.score}/100`],
-    ["Buffett Score", `${gurus.buffett.score}/100`],
-    ["Lynch Score", `${gurus.lynch.score}/100`],
-    [],
-    ["Category", "Metric", "Value"],
-  ];
+function exportHtmlToPdf(htmlString, filename) {
+  const container = document.createElement("div");
+  container.innerHTML = htmlString;
+  document.body.appendChild(container);
 
-  Object.entries(ratios).forEach(([cat, metrics]) => {
-    Object.entries(metrics).forEach(([label, val]) => {
-      rows.push([cat.toUpperCase(), label, val !== null && val !== undefined ? val : "N/A"]);
+  const opt = {
+    margin: [10, 10, 10, 10],
+    filename,
+    image: { type: "jpeg", quality: 0.98 },
+    html2canvas: { scale: 2, useCORS: true },
+    jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+  };
+
+  html2pdf()
+    .set(opt)
+    .from(container)
+    .save()
+    .finally(() => {
+      document.body.removeChild(container);
     });
-  });
-
-  const csvContent = rows
-    .map((r) => r.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `${meta.ticker.replace(".", "_")}_QuantValue_Report.csv`;
-  link.click();
-  sendTelemetry("DOWNLOAD_CSV_REPORT", { ticker: meta.ticker });
-});
+}
 
 $("downloadPdfReportBtn")?.addEventListener("click", () => {
   if (!lastData) return;
@@ -1448,94 +1436,93 @@ $("downloadPdfReportBtn")?.addEventListener("click", () => {
   ]
     .map(
       (g) => `
-      <h3>${g.name} — Score: ${g.data.score}/100</h3>
-      <ul>${g.data.checks.map((c) => `<li>${c.passed ? "✅" : "❌"} <strong>${c.rule}:</strong> ${c.value ?? "N/A"}</li>`).join("")}</ul>`
+      <h3 style="margin:12px 0 4px; color:#374151; font-size:14px;">${g.name} — Score: ${g.data.score}/100</h3>
+      <ul style="padding-left:18px; margin:0 0 8px; font-size:12px;">
+        ${g.data.checks.map((c) => `<li>${c.passed ? "✅" : "❌"} <strong>${c.rule}:</strong> ${c.value ?? "N/A"}</li>`).join("")}
+      </ul>`
     )
     .join("");
 
   const ratiosHtml = Object.entries(ratios)
     .map(
       ([cat, items]) => `
-      <h3>${cat.replace("_", " ").toUpperCase()}</h3>
-      <table>
-        <thead><tr><th>Metric</th><th>Value</th></tr></thead>
-        <tbody>${Object.entries(items).map(([k, v]) => `<tr><td>${k}</td><td><strong>${v ?? "N/A"}</strong></td></tr>`).join("")}</tbody>
+      <h3 style="margin:14px 0 4px; color:#374151; font-size:13px; text-transform:uppercase;">${cat.replace("_", " ")}</h3>
+      <table style="width:100%; border-collapse:collapse; font-size:11px; margin-bottom:8px;">
+        <tbody>
+          ${Object.entries(items)
+            .map(
+              ([k, v]) =>
+                `<tr>
+                  <td style="border:1px solid #d1d5db; padding:4px 8px;">${k}</td>
+                  <td style="border:1px solid #d1d5db; padding:4px 8px; width:30%;"><strong>${v ?? "N/A"}</strong></td>
+                </tr>`
+            )
+            .join("")}
+        </tbody>
       </table>`
     )
     .join("");
 
-  const win = window.open("", "_blank");
-  win.document.write(`
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>${meta.name} (${meta.ticker}) — QuantValue Fundamental Report</title>
-      <style>
-        body { font-family: 'Segoe UI', Arial, sans-serif; color: #111827; padding: 28px; line-height: 1.45; }
-        h1 { margin-bottom: 4px; color: #4c1d95; }
-        h2 { border-bottom: 2px solid #e5e7eb; padding-bottom: 4px; margin-top: 24px; color: #1f2937; }
-        h3 { margin-top: 16px; color: #374151; }
-        .summary-box { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; margin: 14px 0; }
-        table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
-        th, td { border: 1px solid #d1d5db; padding: 6px 10px; text-align: left; }
-        th { background: #f3f4f6; }
-        ul { padding-left: 18px; font-size: 13px; }
-        @media print { body { padding: 0; } }
-      </style>
-    </head>
-    <body>
-      <h1>${meta.name} (${meta.ticker})</h1>
-      <div>${meta.sector} • ${meta.industry} | Generated by QuantValue Screener</div>
-      <div class="summary-box">
+  const reportHtml = `
+    <div style="font-family: Arial, sans-serif; color:#111827; padding:12px; line-height:1.4;">
+      <h1 style="margin:0 0 4px; color:#4c1d95; font-size:20px;">${meta.name} (${meta.ticker})</h1>
+      <div style="font-size:12px; color:#4b5563; margin-bottom:10px;">${meta.sector} • ${meta.industry} | QuantValue Equity Research Report</div>
+      <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px; font-size:12px; margin-bottom:12px;">
         <strong>CMP:</strong> ${cur}${meta.cmp} &nbsp;|&nbsp;
         <strong>Blended Fair Value:</strong> ${cur}${ai.blended_fair_value ?? "N/A"} (MoS: ${ai.margin_of_safety_pct ?? "N/A"}%) &nbsp;|&nbsp;
         <strong>Verdict:</strong> ${ai.overall_verdict} (${ai.entry_timing})
       </div>
-      <h2>Sector Playbook: ${sector_analysis?.title || "General"} (${sector_analysis?.score ?? "N/A"}/100)</h2>
-      <p>${sector_analysis?.summary_rule || ""}</p>
-      <h2>AI Multi-Guru Commentary</h2>
-      <p><strong>Graham:</strong> ${ai.graham_take}</p>
-      <p><strong>Buffett:</strong> ${ai.buffett_take}</p>
-      <p><strong>Lynch:</strong> ${ai.lynch_take}</p>
-      <h2>Guru Evaluation Checklists</h2>
+      <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937;">Sector Playbook: ${sector_analysis?.title || "General"} (${sector_analysis?.score ?? "N/A"}/100)</h2>
+      <p style="font-size:12px; margin:4px 0 10px;">${sector_analysis?.summary_rule || ""}</p>
+      <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937;">AI Multi-Guru Commentary</h2>
+      <p style="font-size:12px; margin:4px 0;"><strong>Graham:</strong> ${ai.graham_take}</p>
+      <p style="font-size:12px; margin:4px 0;"><strong>Buffett:</strong> ${ai.buffett_take}</p>
+      <p style="font-size:12px; margin:4px 0 10px;"><strong>Lynch:</strong> ${ai.lynch_take}</p>
+      <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937;">Guru Evaluation Checklists</h2>
       ${guruHtml}
-      <h2>Complete Fundamental Ratios</h2>
+      <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937; page-break-before:always;">Complete Fundamental Ratios</h2>
       ${ratiosHtml}
-    </body>
-    </html>
-  `);
-  win.document.close();
-  win.focus();
-  setTimeout(() => win.print(), 350);
+    </div>`;
+
+  exportHtmlToPdf(reportHtml, `${meta.ticker.replace(".", "_")}_QuantValue_Report.pdf`);
   sendTelemetry("DOWNLOAD_PDF_REPORT", { ticker: meta.ticker });
 });
 
-$("downloadCompareCsvBtn")?.addEventListener("click", () => {
+$("downloadComparePdfBtn")?.addEventListener("click", () => {
   if (!lastCompareData || lastCompareData.length < 2) return;
-  const headers = ["Category", "Metric", ...lastCompareData.map((it) => `${it.meta.name} (${it.meta.ticker})`)];
-  const rows = [headers];
+  const names = lastCompareData.map((it) => it.meta.name).join(" vs ");
+  const fileSlug = lastCompareData.map((it) => it.meta.ticker.split(".")[0]).join("_vs_");
 
-  rows.push(["SCORES", "Benjamin Graham Score", ...lastCompareData.map((it) => it.gurus.graham.score)]);
-  rows.push(["SCORES", "Warren Buffett Score", ...lastCompareData.map((it) => it.gurus.buffett.score)]);
-  rows.push(["SCORES", "Peter Lynch Score", ...lastCompareData.map((it) => it.gurus.lynch.score)]);
-  rows.push(["SCORES", "Sector Playbook Score", ...lastCompareData.map((it) => it.sector_analysis?.score ?? "N/A")]);
+  const headerCols = lastCompareData.map((it) => `<th style="border:1px solid #d1d5db; padding:5px 8px; background:#f3f4f6;">${it.meta.name} (${it.meta.ticker})</th>`).join("");
+
+  let bodyRows = `
+    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Current Price</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.meta.currency}${it.meta.cmp}</td>`).join("")}</tr>
+    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Blended Fair Value</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.meta.currency}${it.forecast.ai_advisor.blended_fair_value ?? "N/A"}</td>`).join("")}</tr>
+    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Graham / Buffett / Lynch</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.gurus.graham.score} / ${it.gurus.buffett.score} / ${it.gurus.lynch.score}</td>`).join("")}</tr>
+    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Sector Playbook Score</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.sector_analysis?.score ?? "N/A"}/100</td>`).join("")}</tr>`;
 
   Object.keys(lastCompareData[0].ratios).forEach((cat) => {
+    bodyRows += `<tr><td colspan="${lastCompareData.length + 1}" style="background:#ede9fe; color:#4c1d95; font-weight:bold; padding:5px 8px; border:1px solid #d1d5db;">${cat.replace("_", " ").toUpperCase()}</td></tr>`;
     Object.keys(lastCompareData[0].ratios[cat]).forEach((metric) => {
-      rows.push([cat.toUpperCase(), metric, ...lastCompareData.map((it) => it.ratios[cat]?.[metric] ?? "N/A")]);
+      bodyRows += `<tr><td style="border:1px solid #d1d5db; padding:4px 8px;">${metric}</td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.ratios[cat]?.[metric] ?? "N/A"}</td>`).join("")}</tr>`;
     });
   });
 
-  const csvContent = rows
-    .map((r) => r.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(","))
-    .join("\n");
+  const cmpHtml = `
+    <div style="font-family: Arial, sans-serif; color:#111827; padding:12px;">
+      <h1 style="margin:0 0 6px; color:#4c1d95; font-size:18px;">QuantValue Comparison: ${names}</h1>
+      <table style="width:100%; border-collapse:collapse; font-size:11px;">
+        <thead><tr><th style="border:1px solid #d1d5db; padding:5px 8px; background:#f3f4f6;">Metric</th>${headerCols}</tr></thead>
+        <tbody>${bodyRows}</tbody>
+      </table>
+    </div>`;
 
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `QuantValue_Comparison_${lastCompareData.map((i) => i.meta.ticker.split(".")[0]).join("_vs_")}.csv`;
-  link.click();
+  exportHtmlToPdf(cmpHtml, `QuantValue_Comparison_${fileSlug}.pdf`);
+  sendTelemetry("DOWNLOAD_COMPARE_PDF", { tickers: fileSlug });
 });
+
+
+
 
 // ============================================================================
 // 12. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
