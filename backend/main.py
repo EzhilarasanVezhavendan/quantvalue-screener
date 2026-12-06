@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from backend.fetcher import search_companies, fetch_stock_bundle
 from backend.ratios_core import compute_all_ratios
 from backend.gurus import analyze_gurus
+from backend.sector_analyzer import analyze_sector
 from backend.forecaster import build_forecasts_and_verdict
 from backend.logger import log_event, log_error, get_current_analytics_file
 
@@ -85,6 +86,7 @@ def api_analyze(
         )
         internals = ratio_pack["internals"]
         guru_results = analyze_gurus(internals)
+        sector_pack = analyze_sector(bundle, internals, ratio_pack["ratios"])
         forecast_pack = build_forecasts_and_verdict(
             bundle,
             internals,
@@ -118,6 +120,7 @@ def api_analyze(
             },
             "ratios": ratio_pack["ratios"],
             "historical_series": internals["series"],
+            "sector_analysis": sector_pack,
             "gurus": guru_results,
             "forecast": forecast_pack,
         }

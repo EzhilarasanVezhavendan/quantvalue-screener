@@ -321,8 +321,8 @@ async function loadStock(ticker, updateUrl = true) {
  * Populates all header badges, AI Guru commentary cards, interactive charts,
  * projection tables, separate Guru scorecards, and the 78-ratio grid.
  *
- * @param {object} data - JSON payload returned by `/api/analyze/{ticker}`
- */
+ * @param {object} data - JSON payload returned by `/api/analyze/{ticker}`    
+ */       
 function renderDashboard(data) {
   $("dashboard").classList.remove("d-none");
   const { meta, ratios, gurus, forecast } = data;
@@ -348,6 +348,8 @@ function renderDashboard(data) {
   vBadge.className = `badge fs-6 bg-${ai.verdict_badge}`;
 
   updateWatchlistButtonState();
+
+  renderSectorPlaybook(data.sector_analysis);
 
   $("grahamMultVal").textContent = $("grahamMultInput").value;
   $("fairValueTag").textContent = `Blended Fair Value: ${cur}${ai.blended_fair_value ?? "N/A"} (MoS: ${ai.margin_of_safety_pct ?? "N/A"}%)`;
@@ -801,6 +803,37 @@ function renderProjectionTable(cur, pr) {
         <td>${cur}${pr.bvps[idx]}</td>
         <td>${cur}${pr.sales_per_share[idx]}</td>
       </tr>`;
+  });
+}
+
+function renderSectorPlaybook(sectorData) {
+  const card = $("sectorAnalysisCard");
+  if (!card || !sectorData) return;
+
+  $("sectorPlaybookTitle").textContent = sectorData.title || "Sector-Specific Investor Playbook";
+  $("sectorLabelBadge").textContent = `${sectorData.sector} • ${sectorData.industry}`;
+
+  const vBadge = $("sectorVerdictBadge");
+  vBadge.textContent = sectorData.verdict || "—";
+  vBadge.className = `badge fs-6 bg-${sectorData.verdict_badge || "secondary"} ${sectorData.verdict_badge === "warning" ? "text-dark" : ""}`;
+
+  $("sectorRuleSummary").textContent = sectorData.summary_rule || "";
+
+  const row = $("sectorChecksRow");
+  row.innerHTML = "";
+  (sectorData.checks || []).forEach((c) => {
+    row.innerHTML += `
+      <div class="col-md-6 col-lg">
+        <div class="ratio-tile h-100 d-flex flex-column justify-content-between">
+          <div>
+            <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
+              <span class="small fw-semibold">${c.passed ? "✅" : "❌"} ${c.metric}</span>
+            </div>
+            <div class="fs-6 fw-bold text-accent mb-1">${c.actual ?? "N/A"}</div>
+          </div>
+          <div class="small text-muted-custom" style="font-size: 0.76rem;">${c.why}</div>
+        </div>
+      </div>`;
   });
 }
 
