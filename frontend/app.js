@@ -3,41 +3,30 @@
  * QuantValue Frontend Controller (frontend/app.js)
  * ============================================================================
  * Manages SPA routing & URL state persistence, theme switching, company search,
- * Chart.js multi-metric Screener visualizations with mouse hover crosshairs &
- * drag-to-measure CAGR, guru scorecards, 78-ratio filtering, interactive Ratio
- * Guide modal, 3-color watchlist, and Service Worker offline support.
+ * head-to-head equity comparison, Chart.js multi-metric Screener visualizations
+ * with mouse hover crosshairs & drag-to-measure CAGR, sector playbooks, guru
+ * scorecards, 78-ratio filtering, interactive Ratio Guide modal, 3-color
+ * watchlist, and Service Worker offline support.
  */
 
 let currentTicker = null;
 let activeCategory = "all";
 let lastData = null;
+let lastCompareData = null;
 let charts = {};
 
 // Screener chart display state
 let activeTimeframe = "MAX";
 let activeChartMode = "price";
 let showReturnBanner = false;
+let activeCompareChartMode = "indexed_price";
 
-/**
- * Shorthand DOM selector helper.
- * @param {string} id - Element ID in index.html
- * @returns {HTMLElement|null}
- */
 const $ = (id) => document.getElementById(id);
 
 // ============================================================================
 // 1. FRONTEND ANALYTICS TELEMETRY
 // ============================================================================
 
-/**
- * Sends user interaction events (searches, parameter tweaks, drag-CAGR usage,
- * theme switches, watchlist actions, ratio guide views) to `/api/log` so
- * backend monthly JSONL logs capture full user behavior.
- *
- * @param {string} eventType - Standardized action identifier
- * @param {object} details - Key-value metadata describing the action
- * @param {string} ticker - Active stock symbol if applicable
- */
 function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
   fetch("/api/log", {
     method: "POST",
@@ -50,17 +39,9 @@ function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
 // 2. VIEW NAVIGATION & URL STATE PERSISTENCE
 // ============================================================================
 
-/**
- * Toggles visibility between the three main SPA views ("home", "watchlist",
- * and "dashboard"), updates the browser tab title, and optionally pushes the
- * view state into the browser URL (`window.history.pushState`) so page reloads
- * and Back/Forward navigation preserve the user's current screen.
- *
- * @param {"home"|"watchlist"|"dashboard"} viewName - Target view to display
- * @param {boolean} updateUrl - Whether to push a new entry into browser history
- */
 function showView(viewName, updateUrl = true) {
   $("homeView").classList.toggle("d-none", viewName !== "home");
+  $("compareView").classList.toggle("d-none", viewName !== "compare");
   $("watchlistView").classList.toggle("d-none", viewName !== "watchlist");
   $("dashboard").classList.toggle("d-none", viewName !== "dashboard");
   $("navSearchWrapper").classList.toggle("d-none", viewName === "home");
@@ -72,6 +53,14 @@ function showView(viewName, updateUrl = true) {
     renderHomeWatchlistPreview();
     if (updateUrl) {
       window.history.pushState({ view: "home" }, "", window.location.pathname);
+    }
+  }
+
+  if (viewName === "compare") {
+    currentTicker = null;
+    document.title = "Compare Stocks Head-to-Head — QuantValue";
+    if (updateUrl) {
+      window.history.pushState({ view: "compare" }, "", `${window.location.pathname}?view=compare`);
     }
   }
 
@@ -92,6 +81,7 @@ $("brandHomeLink").addEventListener("click", (e) => {
   showView("home");
 });
 $("navHomeBtn").addEventListener("click", () => showView("home"));
+$("navCompareBtn").addEventListener("click", () => showView("compare"));
 $("navWatchlistBtn").addEventListener("click", () => showView("watchlist"));
 $("openWatchlistFromHomeBtn").addEventListener("click", () => showView("watchlist"));
 
@@ -99,39 +89,16 @@ $("openWatchlistFromHomeBtn").addEventListener("click", () => showView("watchlis
 // 3. APPEARANCE THEME ENGINE (Cosmic Purple | Pure Black | Clean White)
 // ============================================================================
 
-/**
- * Applies the selected CSS variable theme (`data-theme` attribute on <html>),
- * persists it to `localStorage`, and re-renders active Chart.js instances so
- * axis label contrast adjusts automatically for light vs. dark backgrounds.
- *
- * @param {"purple"|"black"|"white"} themeName - Selected color theme
- */
 function applyTheme(themeName) {
   document.documentElement.setAttribute("data-theme", themeName);
   localStorage.setItem("qv_theme", themeName);
   if (lastData) {
     renderMainScreenerChart();
     renderProjectionChart(lastData.meta.currency, lastData.forecast);
-  } else if (activeChartMode === "fcf_margin") {
-      primaryValues = sliceArr(hs.fcf);
-      showRightAxis = true;
-      const medDs = makeMedianDataset(primaryValues, "FCF", "y1");
-      datasets = [
-        { type: "bar", label: `Free Cash Flow (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(34, 197, 94, 0.72)", borderRadius: 3, yAxisID: "y1" },
-        { type: "line", label: "FCF Margin %", data: sliceArr(hs.fcf_margin), borderColor: "#38bdf8", borderWidth: 2.2, tension: 0.2, yAxisID: "y" },
-        ...(medDs ? [medDs] : []),
-      ];
-    } else if (activeChartMode === "cfo_capex") {
-      primaryValues = sliceArr(hs.cfo);
-      const medDs = makeMedianDataset(primaryValues, "CFO");
-      datasets = [
-        { type: "bar", label: `Operating Cash Flow (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(129, 140, 248, 0.72)", borderRadius: 3 },
-        { type: "bar", label: `CapEx (${cur} Cr)`, data: sliceArr(hs.capex), backgroundColor: "rgba(245, 158, 11, 0.72)", borderRadius: 3 },
-        { type: "line", label: `Free Cash Flow (${cur} Cr)`, data: sliceArr(hs.fcf), borderColor: "#22c55e", borderWidth: 2.3, tension: 0.2 },
-        ...(medDs ? [medDs] : []),
-      ];
-  
-}
+  }
+  if (lastCompareData) {
+    renderCompareOverlayChart();
+  }
 }
 
 document.querySelectorAll(".theme-option").forEach((btn) => {
@@ -146,15 +113,7 @@ document.querySelectorAll(".theme-option").forEach((btn) => {
 // 4. DEBOUNCED COMPANY AUTOCOMPLETE & SMART TICKER RESOLUTION
 // ============================================================================
 
-/**
- * Attaches live debounced autocomplete (300ms delay) and Enter/Button search
- * resolution to a search input, dropdown container, and submit button pair.
- *
- * @param {HTMLInputElement} inputEl - Search text box
- * @param {HTMLElement} dropdownEl - Autocomplete results list container
- * @param {HTMLButtonElement} btnEl - Analyze trigger button
- */
-function bindSearchPair(inputEl, dropdownEl, btnEl) {
+function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
   let timer = null;
 
   inputEl.addEventListener("input", () => {
@@ -182,9 +141,14 @@ function bindSearchPair(inputEl, dropdownEl, btnEl) {
           btn.className = "list-group-item list-group-item-action bg-dark text-light border-secondary d-flex justify-content-between";
           btn.innerHTML = `<span><strong>${item.name}</strong> <small class="text-secondary">(${item.symbol})</small></span><span class="badge bg-secondary">${item.exchange}</span>`;
           btn.onclick = () => {
-            inputEl.value = "";
             dropdownEl.classList.add("d-none");
-            loadStock(item.symbol);
+            if (onSelectCallback) {
+              inputEl.value = item.symbol;
+              onSelectCallback(item.symbol);
+            } else {
+              inputEl.value = "";
+              loadStock(item.symbol);
+            }
           };
           dropdownEl.appendChild(btn);
         });
@@ -192,6 +156,8 @@ function bindSearchPair(inputEl, dropdownEl, btnEl) {
       } catch (_) {}
     }, 300);
   });
+
+  if (!btnEl) return;
 
   async function executeSearch() {
     const val = inputEl.value.trim();
@@ -229,12 +195,336 @@ function bindSearchPair(inputEl, dropdownEl, btnEl) {
 bindSearchPair($("homeSearchInput"), $("homeSearchDropdown"), $("homeSearchBtn"));
 bindSearchPair($("navSearchInput"), $("navSearchDropdown"), $("navSearchBtn"));
 
+// Bind autocomplete to the 3 Compare input boxes
+bindSearchPair($("cmpInput1"), $("cmpDropdown1"), null, () => {});
+bindSearchPair($("cmpInput2"), $("cmpDropdown2"), null, () => {});
+bindSearchPair($("cmpInput3"), $("cmpDropdown3"), null, () => {});
+
 document.querySelectorAll(".quick-stock-btn").forEach((btn) => {
   btn.addEventListener("click", () => loadStock(btn.dataset.ticker));
 });
 
+document.querySelectorAll(".quick-compare-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const list = btn.dataset.tickers.split(",").map((s) => s.trim()).filter(Boolean);
+    loadComparison(list);
+  });
+});
+
+$("compareThisStockBtn")?.addEventListener("click", () => {
+  if (!currentTicker) return;
+  $("cmpInput1").value = currentTicker;
+  $("cmpInput2").value = "";
+  $("cmpInput3").value = "";
+  $("compareResultsSection").classList.add("d-none");
+  showView("compare");
+  $("cmpInput2").focus();
+});
+
 // ============================================================================
-// 5. VALUATION PARAMETER RECALCULATION & RESET CONTROLS
+// 5. HEAD-TO-HEAD COMPARISON CONTROLLER & RENDERERS
+// ============================================================================
+
+function normalizeTickerInput(raw) {
+  const val = (raw || "").trim().toUpperCase();
+  if (!val) return "";
+  return val.includes(".") ? val : `${val}.NS`;
+}
+
+$("runCompareBtn").addEventListener("click", () => {
+  const t1 = normalizeTickerInput($("cmpInput1").value);
+  const t2 = normalizeTickerInput($("cmpInput2").value);
+  const t3 = normalizeTickerInput($("cmpInput3").value);
+  const tickers = [t1, t2, t3].filter(Boolean);
+  if (tickers.length < 2) {
+    $("errorBox").textContent = "Please enter at least 2 tickers to compare (e.g., HDFCBANK.NS and ICICIBANK.NS).";
+    $("errorBox").classList.remove("d-none");
+    return;
+  }
+  loadComparison(tickers);
+});
+
+$("clearCompareBtn").addEventListener("click", () => {
+  $("cmpInput1").value = "";
+  $("cmpInput2").value = "";
+  $("cmpInput3").value = "";
+  $("compareResultsSection").classList.add("d-none");
+  $("errorBox").classList.add("d-none");
+  lastCompareData = null;
+});
+
+async function loadComparison(tickers, updateUrl = true) {
+  const cleanTickers = tickers.map((t) => normalizeTickerInput(t)).filter(Boolean).slice(0, 3);
+  if (cleanTickers.length < 2) return;
+
+  $("cmpInput1").value = cleanTickers[0] || "";
+  $("cmpInput2").value = cleanTickers[1] || "";
+  $("cmpInput3").value = cleanTickers[2] || "";
+
+  showView("compare", false);
+  if (updateUrl) {
+    window.history.pushState(
+      { view: "compare", tickers: cleanTickers },
+      "",
+      `${window.location.pathname}?compare=${encodeURIComponent(cleanTickers.join(","))}`
+    );
+  }
+
+  $("loaderText").textContent = `Comparing ${cleanTickers.join(" vs ")} across 78+ fundamental ratios, FCF & Guru models...`;
+  $("loader").classList.remove("d-none");
+  $("compareResultsSection").classList.add("d-none");
+  $("errorBox").classList.add("d-none");
+
+  try {
+    const res = await fetch(`/api/compare?tickers=${encodeURIComponent(cleanTickers.join(","))}`);
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || "Failed to compare tickers.");
+    }
+    const data = await res.json();
+    lastCompareData = data.items || [];
+    document.title = `${lastCompareData.map((i) => i.meta.name).join(" vs ")} — QuantValue`;
+    renderComparisonDashboard(lastCompareData);
+    sendTelemetry("COMPARE_EXECUTED", { tickers: cleanTickers }, cleanTickers.join(","));
+  } catch (err) {
+    $("errorBox").textContent = err.message;
+    $("errorBox").classList.remove("d-none");
+  } finally {
+    $("loader").classList.add("d-none");
+    $("loaderText").textContent = "Crawling historical statements, full price timeline, and computing 78+ ratios...";
+  }
+}
+
+function renderComparisonDashboard(items) {
+  if (!items || items.length < 2) return;
+  $("compareResultsSection").classList.remove("d-none");
+
+  // 1. Top Summary Cards
+  const cardsRow = $("compareSummaryCards");
+  cardsRow.innerHTML = "";
+  const colClass = items.length === 3 ? "col-lg-4" : "col-lg-6";
+
+  items.forEach((item) => {
+    const m = item.meta;
+    const ai = item.forecast.ai_advisor;
+    const sec = item.sector_analysis || {};
+    const g = item.gurus;
+    cardsRow.innerHTML += `
+      <div class="${colClass}">
+        <div class="card glass-card h-100 p-3">
+          <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+            <div>
+              <h5 class="fw-bold mb-0">${m.name}</h5>
+              <small class="text-muted-custom">${m.ticker} • ${m.sector}</small>
+            </div>
+            <div class="text-end">
+              <div class="fs-4 fw-bold text-accent">${m.currency}${m.cmp}</div>
+              <span class="badge bg-${ai.verdict_badge}">${ai.overall_verdict}</span>
+            </div>
+          </div>
+          <div class="small text-muted-custom mb-2">
+            Blended Fair Value: <strong>${m.currency}${ai.blended_fair_value ?? "N/A"}</strong> |
+            MoS: <strong>${ai.margin_of_safety_pct ?? "N/A"}%</strong> |
+            Lynch: <strong>${g.lynch.classification.category}</strong>
+          </div>
+          <div class="d-flex flex-wrap gap-1 mb-3">
+            <span class="badge bg-info text-dark">Graham: ${g.graham.score}/100</span>
+            <span class="badge bg-warning text-dark">Buffett: ${g.buffett.score}/100</span>
+            <span class="badge bg-success">Lynch: ${g.lynch.score}/100</span>
+            <span class="badge bg-${sec.verdict_badge || "secondary"}">Sector: ${sec.score ?? "N/A"}/100</span>
+          </div>
+          <button class="btn btn-sm btn-outline-secondary w-100 mt-auto" style="color: var(--text-main);"
+                  onclick="loadStock('${m.ticker}')">Open Full Single-Stock Report →</button>
+        </div>
+      </div>`;
+  });
+
+  // 2. Render Overlay Chart & Metric Matrix
+  renderCompareOverlayChart();
+  renderCompareMatrixTable(items);
+}
+
+function renderCompareOverlayChart() {
+  if (!lastCompareData || lastCompareData.length < 2) return;
+  if (charts.compareChart) charts.compareChart.destroy();
+
+  const isLight = document.documentElement.getAttribute("data-theme") === "white";
+  const tickColor = isLight ? "#334155" : "#cbd5e1";
+  const palette = ["#a855f7", "#22c55e", "#38bdf8"];
+
+  let labels = [];
+  let datasets = [];
+
+  if (activeCompareChartMode === "indexed_price") {
+    // Align trailing 252 trading days (1 Year) normalized to Base = 100
+    const minLen = Math.min(
+      252,
+      ...lastCompareData.map((it) => (it.forecast.price_chart?.close || []).length)
+    );
+    const refDates = (lastCompareData[0].forecast.price_chart?.dates || []).slice(-minLen);
+    labels = refDates;
+
+    datasets = lastCompareData.map((it, idx) => {
+      const closes = (it.forecast.price_chart?.close || []).slice(-minLen);
+      const base = closes.find((v) => v !== null && v > 0) || 1;
+      const norm = closes.map((v) => (v !== null ? +((v / base) * 100).toFixed(2) : null));
+      return {
+        label: `${it.meta.name} (Base 100)`,
+        data: norm,
+        borderColor: palette[idx % palette.length],
+        borderWidth: 2.2,
+        pointRadius: 0,
+        tension: 0.15,
+      };
+    });
+  } else {
+    // Multi-year fundamental comparison using Union of years
+    const yearSet = new Set();
+    lastCompareData.forEach((it) => {
+      (it.historical_series?.years || []).forEach((y) => yearSet.add(y));
+    });
+    labels = Array.from(yearSet);
+
+    datasets = lastCompareData.map((it, idx) => {
+      const yrs = it.historical_series?.years || [];
+      const arr = it.historical_series?.[activeCompareChartMode] || [];
+      const map = {};
+      yrs.forEach((y, i) => {
+        map[y] = arr[i];
+      });
+      return {
+        label: it.meta.name,
+        data: labels.map((y) => (map[y] !== undefined ? map[y] : null)),
+        borderColor: palette[idx % palette.length],
+        backgroundColor: palette[idx % palette.length] + "55",
+        borderWidth: 2.2,
+        tension: 0.2,
+      };
+    });
+  }
+
+  charts.compareChart = new Chart($("compareOverlayChart"), {
+    type: "line",
+    data: { labels, datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: { legend: { labels: { color: tickColor } } },
+      scales: {
+        x: { ticks: { color: tickColor, maxTicksLimit: 10 }, grid: { display: false } },
+        y: { ticks: { color: tickColor } },
+      },
+    },
+  });
+}
+
+document.querySelectorAll(".cmp-chart-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".cmp-chart-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    activeCompareChartMode = btn.dataset.cmode;
+    renderCompareOverlayChart();
+  });
+});
+
+// Metrics where LOWER is better when highlighting the winner cell
+const LOWER_IS_BETTER_KEYWORDS = [
+  "p/e", "p/b", "p/s", "peg", "ev / ebitda", "market cap-to-sales",
+  "p/fcf", "p/cf", "p/b × p/e", "debt", "variance", "days", "cycle", "pledge", "capex to cfo"
+];
+
+function findWinnerIndex(metricLabel, numericVals) {
+  const valid = numericVals
+    .map((v, i) => ({ v, i }))
+    .filter((x) => typeof x.v === "number" && !Number.isNaN(x.v));
+  if (valid.length < 2) return -1;
+
+  const lowerBetter = LOWER_IS_BETTER_KEYWORDS.some((kw) => metricLabel.toLowerCase().includes(kw));
+  const positives = lowerBetter ? valid.filter((x) => x.v > 0) : valid;
+  if (positives.length === 0) return -1;
+
+  positives.sort((a, b) => (lowerBetter ? a.v - b.v : b.v - a.v));
+  if (positives[0].v === positives[1].v) return -1;
+  return positives[0].i;
+}
+
+function renderCompareMatrixTable(items) {
+  const head = $("compareMatrixHead");
+  const body = $("compareMatrixBody");
+  const filterTxt = ($("compareFilterInput")?.value || "").toLowerCase().trim();
+
+  head.innerHTML = `
+    <tr class="text-muted-custom">
+      <th style="min-width: 240px;">Fundamental / Guru Metric</th>
+      ${items.map((it) => `<th>${it.meta.name} <small class="text-muted-custom">(${it.meta.ticker})</small></th>`).join("")}
+    </tr>`;
+
+  // Prepend Guru & Sector Score rows, followed by all ratio categories
+  const sections = [
+    {
+      title: "Guru & Sector Fit Scores (0–100)",
+      rows: [
+        { label: "Benjamin Graham Score", vals: items.map((it) => it.gurus.graham.score) },
+        { label: "Warren Buffett Score", vals: items.map((it) => it.gurus.buffett.score) },
+        { label: "Peter Lynch Score", vals: items.map((it) => it.gurus.lynch.score) },
+        { label: "Sector Playbook Score", vals: items.map((it) => it.sector_analysis?.score ?? null) },
+        { label: "Blended Fair Value", vals: items.map((it) => it.forecast.ai_advisor.blended_fair_value) },
+        { label: "Margin of Safety (%)", vals: items.map((it) => it.forecast.ai_advisor.margin_of_safety_pct) },
+      ],
+    },
+  ];
+
+  const catTitles = {
+    valuation: "Valuation & Free Cash Flow Multiples",
+    profitability: "Profitability & Capital Returns",
+    growth_variance: "Multi-Year Growth & Stability",
+    solvency_debt: "Debt, Coverage & Solvency",
+    efficiency_cashflow: "Cash Flow, Working Capital & Forensics",
+  };
+
+  Object.entries(catTitles).forEach(([catKey, catName]) => {
+    const keys = Object.keys(items[0].ratios[catKey] || {});
+    sections.push({
+      title: catName,
+      rows: keys.map((k) => ({
+        label: k,
+        vals: items.map((it) => it.ratios[catKey]?.[k] ?? null),
+      })),
+    });
+  });
+
+  let html = "";
+  sections.forEach((sec) => {
+    const filteredRows = sec.rows.filter((r) => !filterTxt || r.label.toLowerCase().includes(filterTxt));
+    if (filteredRows.length === 0) return;
+
+    html += `<tr><td colspan="${items.length + 1}" class="fw-bold text-accent pt-3">${sec.title}</td></tr>`;
+    filteredRows.forEach((r) => {
+      const winnerIdx = findWinnerIndex(r.label, r.vals);
+      html += `
+        <tr>
+          <td class="small">${r.label}</td>
+          ${r.vals
+            .map((v, idx) => {
+              const disp = v !== null && v !== undefined ? v : "N/A";
+              const cls = idx === winnerIdx ? "cmp-winner-cell" : "";
+              return `<td class="${cls}">${disp}</td>`;
+            })
+            .join("")}
+        </tr>`;
+    });
+  });
+
+  body.innerHTML = html;
+}
+
+$("compareFilterInput")?.addEventListener("input", () => {
+  if (lastCompareData) renderCompareMatrixTable(lastCompareData);
+});
+
+// ============================================================================
+// 6. VALUATION PARAMETER RECALCULATION & RESET CONTROLS
 // ============================================================================
 
 $("recalcBtn").addEventListener("click", () => {
@@ -257,18 +547,9 @@ $("resetParamsBtn").addEventListener("click", () => {
 });
 
 // ============================================================================
-// 6. MAIN DATA FETCHER & DASHBOARD RENDERER
+// 7. MAIN DATA FETCHER & SINGLE-STOCK DASHBOARD RENDERER
 // ============================================================================
 
-/**
- * Fetches complete fundamental analysis, 78 ratios, historical series, guru
- * evaluations, and 10/20-year forecasts from `/api/analyze/{ticker}`.
- * Syncs `?ticker={ticker}` into the URL so browser reload (F5) re-fetches
- * the exact same company rather than resetting to the home screen.
- *
- * @param {string} ticker - Exchange-qualified ticker symbol (e.g. "ICICIBANK.NS", "AAPL")
- * @param {boolean} updateUrl - Whether to update browser history URL
- */
 async function loadStock(ticker, updateUrl = true) {
   currentTicker = ticker;
   if (updateUrl) {
@@ -317,12 +598,6 @@ async function loadStock(ticker, updateUrl = true) {
   }
 }
 
-/**
- * Populates all header badges, AI Guru commentary cards, interactive charts,
- * projection tables, separate Guru scorecards, and the 78-ratio grid.
- *
- * @param {object} data - JSON payload returned by `/api/analyze/{ticker}`    
- */       
 function renderDashboard(data) {
   $("dashboard").classList.remove("d-none");
   const { meta, ratios, gurus, forecast } = data;
@@ -370,13 +645,9 @@ function renderDashboard(data) {
 }
 
 // ============================================================================
-// 7. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
+// 8. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
 // ============================================================================
 
-/**
- * Slices date labels and parallel data arrays according to the selected
- * timeframe button ("1M", "6M", "1Y", "3Y", "5Y", "10Y", or "MAX").
- */
 function sliceByTimeframe(dates, arraysObj, tf) {
   if (!dates || dates.length === 0 || tf === "MAX") {
     return { dates, ...arraysObj };
@@ -396,10 +667,6 @@ function sliceByTimeframe(dates, arraysObj, tf) {
   return sliced;
 }
 
-/**
- * Calculates absolute percentage return and annualized CAGR (%) between any
- * two date-value pairs.
- */
 function computeRangeMetrics(startDateStr, endDateStr, startVal, endVal) {
   if (!startVal || !endVal || startVal <= 0) return null;
   const totalPct = ((endVal - startVal) / startVal) * 100.0;
@@ -414,10 +681,6 @@ function computeRangeMetrics(startDateStr, endDateStr, startVal, endVal) {
   };
 }
 
-/**
- * Updates the top Return / CAGR readout badge when the user toggles the
- * "Return" button on the chart toolbar.
- */
 function updatePeriodReturnPill(dates, values) {
   const pill = $("periodReturnReadout");
   if (!showReturnBanner || !dates || dates.length < 2) {
@@ -444,10 +707,6 @@ function updatePeriodReturnPill(dates, values) {
   pill.classList.remove("d-none");
 }
 
-/**
- * Chart.js plugin that draws a crisp vertical dashed crosshair line tracking
- * the mouse X position during hover and clears immediately on mouse leave.
- */
 const hoverCrosshairPlugin = {
   id: "hoverCrosshair",
   afterDatasetsDraw(chart) {
@@ -468,9 +727,6 @@ const hoverCrosshairPlugin = {
   },
 };
 
-/**
- * Computes the statistical median of non-null numeric values in an array.
- */
 function computeMedian(arr) {
   const nums = (arr || [])
     .filter((v) => v !== null && v !== undefined && !Number.isNaN(v))
@@ -480,10 +736,6 @@ function computeMedian(arr) {
   return nums.length % 2 !== 0 ? nums[mid] : +((nums[mid - 1] + nums[mid]) / 2).toFixed(2);
 }
 
-/**
- * Renders Screener-style interactive checkboxes below the main chart canvas so
- * individual datasets can be toggled on or off dynamically.
- */
 function renderSeriesCheckboxes(chart) {
   const box = $("chartSeriesCheckboxes");
   if (!box) return;
@@ -509,9 +761,6 @@ function renderSeriesCheckboxes(chart) {
   });
 }
 
-/**
- * Builds and renders the primary Screener-style multi-metric chart.
- */
 function renderMainScreenerChart() {
   if (!lastData) return;
   if (charts.screenerMain) charts.screenerMain.destroy();
@@ -574,6 +823,24 @@ function renderMainScreenerChart() {
         { type: "line", label: "PE", data: primaryValues, borderColor: "#818cf8", borderWidth: 2.2, tension: 0.2, yAxisID: "y" },
         ...(medDs ? [medDs] : []),
         { type: "bar", label: `EPS (${cur})`, data: epsBars, backgroundColor: "rgba(99, 102, 241, 0.28)", borderRadius: 3, yAxisID: "y1" },
+      ];
+    } else if (activeChartMode === "fcf_margin") {
+      primaryValues = sliceArr(hs.fcf);
+      showRightAxis = true;
+      const medDs = makeMedianDataset(primaryValues, "FCF", "y1");
+      datasets = [
+        { type: "bar", label: `Free Cash Flow (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(34, 197, 94, 0.72)", borderRadius: 3, yAxisID: "y1" },
+        { type: "line", label: "FCF Margin %", data: sliceArr(hs.fcf_margin), borderColor: "#38bdf8", borderWidth: 2.2, tension: 0.2, yAxisID: "y" },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "cfo_capex") {
+      primaryValues = sliceArr(hs.cfo);
+      const medDs = makeMedianDataset(primaryValues, "CFO");
+      datasets = [
+        { type: "bar", label: `Operating Cash Flow (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(129, 140, 248, 0.72)", borderRadius: 3 },
+        { type: "bar", label: `CapEx (${cur} Cr)`, data: sliceArr(hs.capex), backgroundColor: "rgba(245, 158, 11, 0.72)", borderRadius: 3 },
+        { type: "line", label: `Free Cash Flow (${cur} Cr)`, data: sliceArr(hs.fcf), borderColor: "#22c55e", borderWidth: 2.3, tension: 0.2 },
+        ...(medDs ? [medDs] : []),
       ];
     } else if (activeChartMode === "pb") {
       primaryValues = sliceArr(hs.pb_history);
@@ -655,9 +922,7 @@ function renderMainScreenerChart() {
           chart.draw();
         }
       },
-      plugins: {
-        legend: { display: false },
-      },
+      plugins: { legend: { display: false } },
       scales,
     },
   });
@@ -698,9 +963,6 @@ $("returnToggleBtn").addEventListener("click", () => {
   renderMainScreenerChart();
 });
 
-/**
- * Click-and-drag X-to-Y CAGR measurement across the main chart.
- */
 (function initChartDragSelection() {
   const wrapper = $("mainChartWrapper");
   const box = $("dragHighlightBox");
@@ -759,7 +1021,7 @@ $("returnToggleBtn").addEventListener("click", () => {
 })();
 
 // ============================================================================
-// 8. 10/20-YEAR SHARE PRICE PROJECTION CHART & COMPOUNDING TABLE
+// 9. 10/20-YEAR SHARE PRICE PROJECTION CHART & COMPOUNDING TABLE
 // ============================================================================
 
 function renderProjectionChart(cur, forecast) {
@@ -806,6 +1068,10 @@ function renderProjectionTable(cur, pr) {
   });
 }
 
+// ============================================================================
+// 10. SECTOR PLAYBOOK, SEPARATE GURU EVALUATIONS & 78-RATIO GRID
+// ============================================================================
+
 function renderSectorPlaybook(sectorData) {
   const card = $("sectorAnalysisCard");
   if (!card || !sectorData) return;
@@ -836,10 +1102,6 @@ function renderSectorPlaybook(sectorData) {
       </div>`;
   });
 }
-
-// ============================================================================
-// 9. SEPARATE GURU EVALUATIONS, 78-RATIO GRID & RATIO GUIDE MODAL
-// ============================================================================
 
 function renderGuruCards(cur, gurus) {
   const configs = [
@@ -894,13 +1156,7 @@ function renderGuruCards(cur, gurus) {
       </div>`;
   });
 }
-/**
- * Opens the Ratio Guide Bootstrap modal displaying the live stock value,
- * formula, purpose, ideal benchmark, and worked example for a specific ratio.
- *
- * @param {string} label - Ratio title
- * @param {string|null} currentVal - Current computed value for the active stock
- */
+
 window.openRatioModal = function (label, currentVal = null) {
   const info = typeof getRatioExplanation === "function" ? getRatioExplanation(label) : null;
   if (!info) return;
@@ -929,9 +1185,6 @@ window.openRatioModal = function (label, currentVal = null) {
   sendTelemetry("RATIO_GUIDE_VIEWED", { ratio: label });
 };
 
-/**
- * Opens the full searchable 78-Ratio Encyclopedia modal from the navbar button.
- */
 $("openGuideModalBtn")?.addEventListener("click", () => {
   if (typeof RATIOS_GUIDE === "undefined") return;
   $("guideModalTitle").textContent = "📘 78-Ratio Encyclopedia & Reference Guide";
@@ -971,10 +1224,6 @@ $("openGuideModalBtn")?.addEventListener("click", () => {
   sendTelemetry("FULL_RATIO_GUIDE_OPENED");
 });
 
-/**
- * Renders all 78 fundamental metrics filtered by active category tab and search query.
- * Clicking any tile opens `openRatioModal()` with its formula, benchmark & example.
- */
 function renderRatiosGrid(ratiosObj) {
   const grid = $("ratiosGrid");
   const filterTxt = $("ratioFilterInput").value.toLowerCase().trim();
@@ -1019,7 +1268,7 @@ $("ratioFilterInput").addEventListener("input", () => {
 });
 
 // ============================================================================
-// 10. 3-COLOR VALUATION WATCHLIST (Green Undervalued | Yellow Fair | Red Overvalued)
+// 11. 3-COLOR VALUATION WATCHLIST (Green Undervalued | Yellow Fair | Red Overvalued)
 // ============================================================================
 
 function getWatchlist() {
@@ -1147,17 +1396,22 @@ $("refreshWatchlistBtn").addEventListener("click", async () => {
 });
 
 // ============================================================================
-// 11. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
+// 12. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
 // ============================================================================
 
 window.addEventListener("popstate", () => {
   const params = new URLSearchParams(window.location.search);
   const savedTicker = params.get("ticker");
+  const savedCompare = params.get("compare");
   const savedView = params.get("view");
-  if (savedTicker) {
+  if (savedCompare) {
+    loadComparison(savedCompare.split(","), false);
+  } else if (savedTicker) {
     loadStock(savedTicker, false);
   } else if (savedView === "watchlist") {
     showView("watchlist", false);
+  } else if (savedView === "compare") {
+    showView("compare", false);
   } else {
     showView("home", false);
   }
@@ -1168,18 +1422,23 @@ renderHomeWatchlistPreview();
 
 const initialParams = new URLSearchParams(window.location.search);
 const initialTicker = initialParams.get("ticker");
+const initialCompare = initialParams.get("compare");
 const initialView = initialParams.get("view");
 
-if (initialTicker) {
+if (initialCompare) {
+  loadComparison(initialCompare.split(","), false);
+} else if (initialTicker) {
   loadStock(initialTicker, false);
 } else if (initialView === "watchlist") {
   showView("watchlist", false);
+} else if (initialView === "compare") {
+  showView("compare", false);
 } else {
   showView("home", false);
 }
 
 // ============================================================================
-// 12. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
+// 13. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
 // ============================================================================
 
 if ("serviceWorker" in navigator) {

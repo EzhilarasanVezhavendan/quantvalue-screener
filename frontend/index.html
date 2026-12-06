@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>QuantValue — Fundamental Screener & Guru Valuation Engine</title>
-  <!-- <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23130922'/%3E%3Crect x='5' y='18' width='5' height='9' rx='1.5' fill='%2365a30d'/%3E%3Crect x='13.5' y='12' width='5' height='15' rx='1.5' fill='%2384cc16'/%3E%3Crect x='22' y='6' width='5' height='21' rx='1.5' fill='%23a3e635'/%3E%3C/svg%3E" /> -->
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
@@ -108,11 +107,12 @@
       --bs-table-border-color: var(--border-subtle);
     }
 
-    #searchDropdown, #homeSearchDropdown {
+    #searchDropdown, #homeSearchDropdown,
+    #cmpDropdown1, #cmpDropdown2, #cmpDropdown3 {
       position: absolute;
       z-index: 1050;
       width: 100%;
-      max-height: 300px;
+      max-height: 280px;
       overflow-y: auto;
     }
 
@@ -155,6 +155,16 @@
     }
     .theme-dropdown .dropdown-item { color: var(--text-main); }
     .theme-dropdown .dropdown-item:hover { background-color: var(--accent-soft); }
+
+    .cmp-winner-cell {
+      background-color: rgba(34, 197, 94, 0.14) !important;
+      color: #4ade80 !important;
+      font-weight: 700;
+    }
+    [data-theme="white"] .cmp-winner-cell {
+      background-color: rgba(22, 163, 74, 0.12) !important;
+      color: #15803d !important;
+    }
   </style>
 </head>
 <body>
@@ -166,7 +176,7 @@
         <span class="badge" style="background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-subtle);">78+ Ratios</span>
       </a>
 
-      <!-- Compact Navbar Search (shown when inside Dashboard or Watchlist) -->
+      <!-- Compact Navbar Search (shown when inside Dashboard, Watchlist, or Compare) -->
       <div class="position-relative flex-grow-1 mx-3 d-none" id="navSearchWrapper" style="max-width: 480px;">
         <div class="input-group input-group-sm">
           <input type="text" id="navSearchInput" class="form-control form-control-themed"
@@ -179,6 +189,7 @@
       <!-- Right Navigation Actions -->
       <div class="d-flex align-items-center gap-2 ms-auto">
         <button class="btn btn-sm btn-outline-secondary" id="navHomeBtn" style="color: var(--text-main); border-color: var(--border-subtle);">Home</button>
+        <button class="btn btn-sm btn-outline-secondary" id="navCompareBtn" style="color: var(--text-main); border-color: var(--border-subtle);">Compare</button>
         <button class="btn btn-sm btn-outline-secondary" id="navWatchlistBtn" style="color: var(--text-main); border-color: var(--border-subtle);">
           Watchlist <span class="badge bg-secondary ms-1" id="watchlistCountBadge">0</span>
         </button>
@@ -205,7 +216,7 @@
     <!-- Loading & Error States -->
     <div id="loader" class="text-center py-5 d-none">
       <div class="spinner-border text-accent" role="status"></div>
-      <div class="mt-2 text-muted-custom">Crawling historical statements, full price timeline, and computing 78+ ratios...</div>
+      <div class="mt-2 text-muted-custom" id="loaderText">Crawling historical statements, full price timeline, and computing 78+ ratios...</div>
     </div>
     <div id="errorBox" class="alert alert-danger d-none"></div>
 
@@ -214,7 +225,7 @@
     <!-- =================================================================== -->
     <div id="homeView" class="py-5">
       <div class="row justify-content-center">
-        <div class="col-lg-7 text-center">
+        <div class="col-lg-8 text-center">
           <h1 class="display-5 fw-bold mb-2"><span class="text-accent">QuantValue</span> Equity Screener</h1>
           <p class="text-muted-custom mb-4">
             Stock analysis and screening tool for long-term investors — powered by 78+ fundamental ratios, Benjamin Graham, Warren Buffett &amp; Peter Lynch valuation models.
@@ -224,22 +235,31 @@
           <div class="position-relative text-start mx-auto mb-4" style="max-width: 620px;">
             <div class="input-group input-group-lg shadow">
               <input type="text" id="homeSearchInput" class="form-control form-control-themed"
-                     placeholder="Search for a company (e.g., ITC, ICICI Bank, Apple)..." autocomplete="off" />
+                     placeholder="Search for a company (e.g., ITC, HDFC Bank, ICICI Bank, Apple)..." autocomplete="off" />
               <button class="btn btn-accent fw-semibold px-4" id="homeSearchBtn">Analyze</button>
             </div>
             <div id="homeSearchDropdown" class="list-group shadow-lg d-none"></div>
           </div>
 
           <!-- Quick Pick Chips -->
-          <div class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-5">
+          <div class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3">
             <span class="small text-muted-custom me-1">Popular Analysis:</span>
             <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="ITC.NS" style="color: var(--text-main);">ITC</button>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="TATAMOTORS.NS" style="color: var(--text-main);">Tata Motors</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="TMPV.NS" style="color: var(--text-main);">Tata Motors PV</button>
             <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="HDFCBANK.NS" style="color: var(--text-main);">HDFC Bank</button>
             <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="NATCOPHARM.NS" style="color: var(--text-main);">Natco Pharma</button>
             <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="IEX.NS" style="color: var(--text-main);">IEX</button>
             <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="AAPL" style="color: var(--text-main);">Apple (US)</button>
             <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="NVDA" style="color: var(--text-main);">Nvidia (US)</button>
+          </div>
+
+          <!-- Quick Head-to-Head Comparison Chips -->
+          <div class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-5">
+            <span class="small text-muted-custom me-1">Head-to-Head Compare:</span>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="HDFCBANK.NS,ICICIBANK.NS">HDFC Bank vs ICICI Bank</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="ITC.NS,HINDUNILVR.NS">ITC vs HUL</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="TCS.NS,INFY.NS">TCS vs Infosys</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="AAPL,MSFT">Apple vs Microsoft</button>
           </div>
 
           <!-- Saved Watchlist Preview on Home Page -->
@@ -257,7 +277,87 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- 2. DEDICATED 3-COLOR WATCHLIST VIEW                                 -->
+    <!-- 2. HEAD-TO-HEAD STOCK COMPARISON VIEW (2 to 3 Stocks Side-by-Side)  -->
+    <!-- =================================================================== -->
+    <div id="compareView" class="d-none">
+      <div class="card glass-card p-3 mb-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <div>
+            <h4 class="fw-bold mb-0"><span class="text-accent">Head-to-Head</span> Equity Comparison</h4>
+            <small class="text-muted-custom">Compare 2 to 3 companies side-by-side across Valuation, Profitability, Free Cash Flow, Guru Scores &amp; Sector Fit.</small>
+          </div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="HDFCBANK.NS,ICICIBANK.NS">HDFC vs ICICI</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="TCS.NS,INFY.NS,WIPRO.NS">IT Trio</button>
+          </div>
+        </div>
+
+        <div class="row g-2 align-items-end">
+          <div class="col-md-3 position-relative">
+            <label class="form-label small text-muted-custom mb-1">Stock 1 (Required)</label>
+            <input type="text" id="cmpInput1" class="form-control form-control-sm form-control-themed" placeholder="e.g., HDFCBANK.NS" autocomplete="off" />
+            <div id="cmpDropdown1" class="list-group shadow-lg d-none"></div>
+          </div>
+          <div class="col-md-3 position-relative">
+            <label class="form-label small text-muted-custom mb-1">Stock 2 (Required)</label>
+            <input type="text" id="cmpInput2" class="form-control form-control-sm form-control-themed" placeholder="e.g., ICICIBANK.NS" autocomplete="off" />
+            <div id="cmpDropdown2" class="list-group shadow-lg d-none"></div>
+          </div>
+          <div class="col-md-3 position-relative">
+            <label class="form-label small text-muted-custom mb-1">Stock 3 (Optional)</label>
+            <input type="text" id="cmpInput3" class="form-control form-control-sm form-control-themed" placeholder="e.g., KOTAKBANK.NS" autocomplete="off" />
+            <div id="cmpDropdown3" class="list-group shadow-lg d-none"></div>
+          </div>
+          <div class="col-md-3 d-flex gap-2">
+            <button id="runCompareBtn" class="btn btn-sm btn-accent w-100 fw-semibold">Compare Stocks</button>
+            <button id="clearCompareBtn" class="btn btn-sm btn-outline-secondary">Clear</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Comparison Results Container -->
+      <div id="compareResultsSection" class="d-none">
+        <!-- Summary Header Cards -->
+        <div class="row g-3 mb-4" id="compareSummaryCards"></div>
+
+        <!-- Overlay Chart (Indexed Return / ROE / FCF / Sales) -->
+        <div class="card glass-card p-3 mb-4">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h6 class="fw-bold mb-0">Multi-Year Historical Comparison Chart</h6>
+            <div class="btn-group btn-group-sm screener-pill-group" id="compareChartModeGroup">
+              <button type="button" class="btn cmp-chart-btn active" data-cmode="indexed_price">Normalized Price (Base 100)</button>
+              <button type="button" class="btn cmp-chart-btn" data-cmode="sales">Sales Trend</button>
+              <button type="button" class="btn cmp-chart-btn" data-cmode="net_profit">Net Profit Trend</button>
+              <button type="button" class="btn cmp-chart-btn" data-cmode="fcf">Free Cash Flow</button>
+              <button type="button" class="btn cmp-chart-btn" data-cmode="opm">OPM %</button>
+            </div>
+          </div>
+          <div style="height: 310px;">
+            <canvas id="compareOverlayChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Categorized Side-by-Side Metric Matrix -->
+        <div class="card glass-card p-3">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+              <h5 class="fw-bold mb-0">Side-by-Side Fundamental &amp; Guru Matrix</h5>
+              <small class="text-muted-custom">Green cells automatically highlight the stronger metric in each row.</small>
+            </div>
+            <input type="text" id="compareFilterInput" class="form-control form-control-sm form-control-themed w-auto" placeholder="Filter comparison metrics..." />
+          </div>
+          <div class="table-responsive">
+            <table class="table table-sm table-themed table-hover align-middle mb-0" id="compareMatrixTable">
+              <thead id="compareMatrixHead"></thead>
+              <tbody id="compareMatrixBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 3. DEDICATED 3-COLOR WATCHLIST VIEW                                 -->
     <!-- =================================================================== -->
     <div id="watchlistView" class="d-none">
       <div class="d-flex justify-content-between align-items-center mb-3">
@@ -271,7 +371,7 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- 3. FULL COMPANY ANALYSIS DASHBOARD                                  -->
+    <!-- 4. FULL COMPANY ANALYSIS DASHBOARD                                  -->
     <!-- =================================================================== -->
     <div id="dashboard" class="d-none">
       <!-- Company Header Banner -->
@@ -284,6 +384,7 @@
               <span class="badge" id="lynchCategoryBadge">—</span>
               <span class="badge fs-6" id="verdictBadge">—</span>
               <button class="btn btn-sm btn-outline-warning ms-1" id="toggleWatchlistStockBtn">+ Add to Watchlist</button>
+              <button class="btn btn-sm btn-outline-info" id="compareThisStockBtn">⇄ Compare Peer</button>
             </div>
             <div class="text-muted-custom small mt-1" id="compMeta">—</div>
           </div>
@@ -321,6 +422,7 @@
           </div>
         </div>
       </div>
+
       <!-- Sector-Specific Investor Playbook (Above Multi-Guru Advisor) -->
       <div class="card glass-card p-3 mb-4" id="sectorAnalysisCard">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
@@ -355,7 +457,6 @@
       <!-- =================================================================== -->
       <div class="card glass-card p-3 mb-4">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-          <!-- Left: Timeframe Buttons + Return/CAGR Toggle + Drag Readout -->
           <div class="d-flex align-items-center flex-wrap gap-2">
             <div class="btn-group btn-group-sm screener-pill-group" role="group" id="timeframeButtons">
               <button type="button" class="btn tf-btn" data-tf="1M">1M</button>
@@ -371,13 +472,12 @@
             <span id="dragRangeBanner" class="badge bg-dark border border-info text-info fs-6 d-none"></span>
           </div>
 
-          <!-- Right: Chart Mode Switcher -->
           <div class="d-flex align-items-center flex-wrap gap-1">
             <div class="btn-group btn-group-sm screener-pill-group">
               <button type="button" class="btn chart-mode-btn active" data-mode="price">Price</button>
               <button type="button" class="btn chart-mode-btn" data-mode="pe">PE Ratio</button>
             </div>
-          <div class="dropdown">
+            <div class="dropdown">
               <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
                       style="color: var(--text-main); border-color: var(--border-subtle);">
                 More Charts
@@ -398,18 +498,15 @@
           </div>
         </div>
 
-        <!-- Canvas Wrapper with Drag Selection Overlay -->
         <div class="chart-wrapper" id="mainChartWrapper">
           <div id="dragHighlightBox" class="d-none"></div>
           <canvas id="screenerMainChart"></canvas>
         </div>
 
-        <!-- Clean "No data available" notice when metric history is empty -->
         <div id="mainChartNoData" class="text-center text-muted-custom small py-2 d-none">
           No data available for this metric.
         </div>
 
-        <!-- Screener-Style Bottom Series Toggle Checkboxes -->
         <div id="chartSeriesCheckboxes" class="d-flex flex-wrap justify-content-center gap-3 mt-2"></div>
 
         <div class="text-center text-muted-custom small mt-1">
@@ -468,8 +565,8 @@
           <li class="nav-item"><button class="nav-link btn-sm" data-cat="valuation">Valuation</button></li>
           <li class="nav-item"><button class="nav-link btn-sm" data-cat="profitability">Profitability &amp; Returns</button></li>
           <li class="nav-item"><button class="nav-link btn-sm" data-cat="growth_variance">Growth &amp; Variances</button></li>
-          <li class="nav-item"><button class="nav-link btn-sm" data-cat="solvency_debt">Debt &amp; Solvency </button></li>
-          <li class="nav-item"><button class="nav-link btn-sm" data-cat="efficiency_cashflow">Efficiency, Cash Flow &amp; Scores </button></li>
+          <li class="nav-item"><button class="nav-link btn-sm" data-cat="solvency_debt">Debt &amp; Solvency</button></li>
+          <li class="nav-item"><button class="nav-link btn-sm" data-cat="efficiency_cashflow">Efficiency, Cash Flow &amp; Scores</button></li>
         </ul>
         <div class="row g-2" id="ratiosGrid"></div>
       </div>
@@ -499,4 +596,4 @@
   <script src="/static/ratios_guide.js"></script>
   <script src="/static/app.js"></script>
 </body>
-</html>
+</html> 
