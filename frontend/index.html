@@ -101,7 +101,7 @@
     }
     .form-control-themed::placeholder { color: var(--text-muted); }
 
-  .table-themed {
+    .table-themed {
       --bs-table-bg: transparent;
       --bs-table-color: var(--text-main);
       --bs-table-border-color: var(--border-subtle);
@@ -346,10 +346,13 @@
               <h5 class="fw-bold mb-0">Side-by-Side Fundamental &amp; Guru Matrix</h5>
               <small class="text-muted-custom">Green cells automatically highlight the stronger metric in each row.</small>
             </div>
-            <input type="text" id="compareFilterInput" class="form-control form-control-sm form-control-themed w-auto" placeholder="Filter comparison metrics..." />
+            <div class="d-flex gap-2">
+              <button class="btn btn-sm btn-outline-success" id="downloadCompareCsvBtn">📊 Export CSV</button>
+              <input type="text" id="compareFilterInput" class="form-control form-control-sm form-control-themed w-auto" placeholder="Filter comparison metrics..." />
+            </div>
           </div>
           <div class="table-responsive">
-            <table class="table table-sm table-themed table-hover align-middle mb-0" id="compareMatrixTable">
+            <table class="table table-sm table-themed align-middle mb-0" id="compareMatrixTable">
               <thead id="compareMatrixHead"></thead>
               <tbody id="compareMatrixBody"></tbody>
             </table>
@@ -387,6 +390,15 @@
               <span class="badge fs-6" id="verdictBadge">—</span>
               <button class="btn btn-sm btn-outline-warning ms-1" id="toggleWatchlistStockBtn">+ Add to Watchlist</button>
               <button class="btn btn-sm btn-outline-info" id="compareThisStockBtn">⇄ Compare Peer</button>
+              <div class="btn-group">
+                <button type="button" class="btn btn-sm btn-outline-success dropdown-toggle" data-bs-toggle="dropdown">
+                  ⬇ Download Report
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow theme-dropdown">
+                  <li><button class="dropdown-item" id="downloadPdfReportBtn">📄 Print / Save as PDF Report</button></li>
+                  <li><button class="dropdown-item" id="downloadCsvReportBtn">📊 Download All 78+ Ratios (CSV)</button></li>
+                </ul>
+              </div>
             </div>
             <div class="text-muted-custom small mt-1" id="compMeta">—</div>
           </div>
@@ -598,4 +610,4 @@
   <script src="/static/ratios_guide.js"></script>
   <script src="/static/app.js"></script>
 </body>
-</html> 
+</html>
