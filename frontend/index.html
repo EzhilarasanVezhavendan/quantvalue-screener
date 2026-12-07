@@ -1,14 +1,16 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="purple">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>QuantValue — Fundamental Screener & Guru Valuation Engine</title>
+  <title>QuantValue — Fundamental Screener &amp; Guru Valuation Engine</title>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
   <style>
-    :root, [data-theme="purple"] {
+    :root,
+    [data-theme="purple"] {
       --bg-main: #080410;
       --bg-nav: #0f071c;
       --bg-card: #130922;
@@ -76,31 +78,42 @@
       padding: 10px 14px;
       transition: border-color 0.15s ease, transform 0.12s ease;
     }
+
     .ratio-tile:hover {
       border-color: var(--accent);
       transform: translateY(-1px);
     }
 
-    .text-muted-custom { color: var(--text-muted) !important; }
-    .text-accent { color: var(--accent) !important; }
+    .text-muted-custom {
+      color: var(--text-muted) !important;
+    }
+
+    .text-accent {
+      color: var(--accent) !important;
+    }
 
     .btn-accent {
       background-color: var(--accent);
       border-color: var(--accent);
       color: #ffffff;
     }
+
     .btn-accent:hover {
       background-color: var(--accent-hover);
       border-color: var(--accent-hover);
       color: #ffffff;
     }
 
-    .form-control-themed, .form-select-themed {
+    .form-control-themed,
+    .form-select-themed {
       background-color: var(--bg-input) !important;
       color: var(--text-main) !important;
       border: 1px solid var(--border-subtle) !important;
     }
-    .form-control-themed::placeholder { color: var(--text-muted); }
+
+    .form-control-themed::placeholder {
+      color: var(--text-muted);
+    }
 
     .table-themed {
       --bs-table-bg: transparent;
@@ -110,8 +123,11 @@
       --bs-table-hover-color: var(--text-main);
     }
 
-    #searchDropdown, #homeSearchDropdown,
-    #cmpDropdown1, #cmpDropdown2, #cmpDropdown3 {
+    #navSearchDropdown,
+    #homeSearchDropdown,
+    #cmpDropdown1,
+    #cmpDropdown2,
+    #cmpDropdown3 {
       position: absolute;
       z-index: 1050;
       width: 100%;
@@ -137,14 +153,21 @@
       z-index: 10;
     }
 
-    .nav-pills .nav-link { color: var(--text-muted); }
-    .nav-pills .nav-link.active { background-color: var(--accent); color: #ffffff; }
+    .nav-pills .nav-link {
+      color: var(--text-muted);
+    }
+
+    .nav-pills .nav-link.active {
+      background-color: var(--accent);
+      color: #ffffff;
+    }
 
     .screener-pill-group .btn {
       border-color: var(--border-subtle);
       color: var(--text-muted);
       background: var(--bg-tile);
     }
+
     .screener-pill-group .btn.active,
     .screener-pill-group .btn:hover {
       background-color: var(--accent);
@@ -156,14 +179,21 @@
       background-color: var(--bg-card);
       border: 1px solid var(--border-subtle);
     }
-    .theme-dropdown .dropdown-item { color: var(--text-main); }
-    .theme-dropdown .dropdown-item:hover { background-color: var(--accent-soft); }
+
+    .theme-dropdown .dropdown-item {
+      color: var(--text-main);
+    }
+
+    .theme-dropdown .dropdown-item:hover {
+      background-color: var(--accent-soft);
+    }
 
     .cmp-winner-cell {
       background-color: rgba(34, 197, 94, 0.14) !important;
       color: #4ade80 !important;
       font-weight: 700;
     }
+
     [data-theme="white"] .cmp-winner-cell {
       background-color: rgba(22, 163, 74, 0.12) !important;
       color: #15803d !important;
@@ -175,10 +205,16 @@
       white-space: nowrap;
       color: #60a5fa !important;
     }
+
     .sortable-th:hover {
       text-decoration: underline;
       color: var(--accent) !important;
     }
+
+    [data-theme="white"] .sortable-th {
+      color: #2563eb !important;
+    }
+
     .query-autocomplete-menu {
       position: absolute;
       z-index: 1080;
@@ -192,6 +228,7 @@
       box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
       padding: 4px 0;
     }
+
     .query-autocomplete-item {
       padding: 7px 14px;
       font-size: 0.92rem;
@@ -201,30 +238,38 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+
     .query-autocomplete-item.active {
       background-color: #4f46e5;
       color: #ffffff;
       font-weight: 500;
     }
-    [data-theme="white"] .sortable-th {
-      color: #2563eb !important;
+
+    .gallery-ratio-chip:hover {
+      background-color: var(--accent) !important;
+      border-color: var(--accent) !important;
+      color: #ffffff !important;
     }
   </style>
 </head>
+
 <body>
   <!-- Top Navigation Bar -->
   <nav class="navbar navbar-expand-lg navbar-custom sticky-top px-3 py-2">
     <div class="container-fluid">
-      <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="#" id="brandHomeLink" style="color: var(--text-main);">
+      <a class="navbar-brand fw-bold d-flex align-items-center gap-2" href="#" id="brandHomeLink"
+        style="color: var(--text-main);">
         <span class="text-accent">QuantValue</span>
-        <span class="badge" style="background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-subtle);">78+ Ratios</span>
+        <span class="badge"
+          style="background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border-subtle);">78+
+          Ratios</span>
       </a>
 
-      <!-- Compact Navbar Search -->
+      <!-- Compact Navbar Search (Visible outside Home View) -->
       <div class="position-relative flex-grow-1 mx-3 d-none" id="navSearchWrapper" style="max-width: 440px;">
         <div class="input-group input-group-sm">
           <input type="text" id="navSearchInput" class="form-control form-control-themed"
-                 placeholder="Search NSE/BSE or Nasdaq stock..." autocomplete="off" />
+            placeholder="Search NSE/BSE or Nasdaq stock..." autocomplete="off" />
           <button class="btn btn-accent fw-semibold" id="navSearchBtn">Analyze</button>
         </div>
         <div id="navSearchDropdown" class="list-group shadow-lg d-none"></div>
@@ -232,36 +277,47 @@
 
       <!-- Right Navigation Actions -->
       <div class="d-flex align-items-center gap-2 ms-auto flex-wrap">
-        <button class="btn btn-sm btn-outline-secondary" id="navHomeBtn" style="color: var(--text-main); border-color: var(--border-subtle);">Home</button>
-        <button class="btn btn-sm btn-outline-secondary" id="navScreenerBtn" style="color: var(--text-main); border-color: var(--border-subtle);">🔍 Screener</button>
-        <button class="btn btn-sm btn-outline-secondary" id="navCompareBtn" style="color: var(--text-main); border-color: var(--border-subtle);">Compare</button>
-        <button class="btn btn-sm btn-outline-secondary" id="navWatchlistBtn" style="color: var(--text-main); border-color: var(--border-subtle);">
+        <button class="btn btn-sm btn-outline-secondary" id="navHomeBtn"
+          style="color: var(--text-main); border-color: var(--border-subtle);">Home</button>
+        <button class="btn btn-sm btn-outline-secondary" id="navScreenerBtn"
+          style="color: var(--text-main); border-color: var(--border-subtle);">🔍 Screener</button>
+        <button class="btn btn-sm btn-outline-secondary" id="navCompareBtn"
+          style="color: var(--text-main); border-color: var(--border-subtle);">Compare</button>
+        <button class="btn btn-sm btn-outline-secondary" id="navWatchlistBtn"
+          style="color: var(--text-main); border-color: var(--border-subtle);">
           Watchlist <span class="badge bg-secondary ms-1" id="watchlistCountBadge">0</span>
         </button>
         <button type="button" class="btn btn-sm btn-outline-info" id="openGuideModalBtn">📘 Ratio Guide</button>
 
-        <!-- Settings Dropdown (Theme Switcher) -->
+        <!-- Theme Switcher Dropdown -->
         <div class="dropdown">
           <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
-                  style="color: var(--text-main); border-color: var(--border-subtle);">
+            style="color: var(--text-main); border-color: var(--border-subtle);">
             Settings
           </button>
           <ul class="dropdown-menu dropdown-menu-end theme-dropdown shadow">
-            <li><h6 class="dropdown-header text-muted-custom">Appearance Theme</h6></li>
-            <li><button class="dropdown-item theme-option" data-theme-choice="purple">Cosmic Purple (Default)</button></li>
-            <li><button class="dropdown-item theme-option" data-theme-choice="black">Pure Black (OLED Dark)</button></li>
-            <li><button class="dropdown-item theme-option" data-theme-choice="white">Clean White (Daylight)</button></li>
+            <li>
+              <h6 class="dropdown-header text-muted-custom">Appearance Theme</h6>
+            </li>
+            <li><button class="dropdown-item theme-option" data-theme-choice="purple">Cosmic Purple (Default)</button>
+            </li>
+            <li><button class="dropdown-item theme-option" data-theme-choice="black">Pure Black (OLED Dark)</button>
+            </li>
+            <li><button class="dropdown-item theme-option" data-theme-choice="white">Clean White (Daylight)</button>
+            </li>
           </ul>
         </div>
       </div>
     </div>
   </nav>
 
+  <!-- Main Workspace Container -->
   <div class="container-fluid px-4 py-4">
-    <!-- Loading & Error States -->
+    <!-- Global Loader & Error Alert -->
     <div id="loader" class="text-center py-5 d-none">
       <div class="spinner-border text-accent" role="status"></div>
-      <div class="mt-2 text-muted-custom" id="loaderText">Crawling historical statements, full price timeline, and computing 78+ ratios...</div>
+      <div class="mt-2 text-muted-custom" id="loaderText">Crawling historical statements, full price timeline, and
+        computing 78+ ratios...</div>
     </div>
     <div id="errorBox" class="alert alert-danger d-none"></div>
 
@@ -273,55 +329,70 @@
         <div class="col-lg-8 text-center">
           <h1 class="display-5 fw-bold mb-2"><span class="text-accent">QuantValue</span> Equity Screener</h1>
           <p class="text-muted-custom mb-4">
-            Stock analysis and custom query screening tool for long-term investors — powered by 78+ fundamental ratios, Benjamin Graham, Warren Buffett &amp; Peter Lynch valuation models.
+            Stock analysis and custom query screening tool for long-term investors — powered by 78+ fundamental ratios,
+            Benjamin Graham, Warren Buffett &amp; Peter Lynch valuation models.
           </p>
 
           <!-- Center Screener Search Bar -->
           <div class="position-relative text-start mx-auto mb-4" style="max-width: 620px;">
             <div class="input-group input-group-lg shadow">
               <input type="text" id="homeSearchInput" class="form-control form-control-themed"
-                     placeholder="Search for a company (e.g., ITC, HDFC Bank, ICICI Bank, Apple)..." autocomplete="off" />
+                placeholder="Search for a company (e.g., ITC, HDFC Bank, ICICI Bank, Apple)..." autocomplete="off" />
               <button class="btn btn-accent fw-semibold px-4" id="homeSearchBtn">Analyze</button>
             </div>
             <div id="homeSearchDropdown" class="list-group shadow-lg d-none"></div>
           </div>
 
-          <!-- Quick Pick Chips -->
+          <!-- Quick Pick Stock Chips -->
           <div class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-3">
             <span class="small text-muted-custom me-1">Popular Analysis:</span>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="ITC.NS" style="color: var(--text-main);">ITC</button>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="TMPV.NS" style="color: var(--text-main);">Tata Motors PV</button>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="HDFCBANK.NS" style="color: var(--text-main);">HDFC Bank</button>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="NATCOPHARM.NS" style="color: var(--text-main);">Natco Pharma</button>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="IEX.NS" style="color: var(--text-main);">IEX</button>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="AAPL" style="color: var(--text-main);">Apple (US)</button>
-            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="NVDA" style="color: var(--text-main);">Nvidia (US)</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="ITC.NS"
+              style="color: var(--text-main);">ITC</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="TMPV.NS"
+              style="color: var(--text-main);">Tata Motors PV</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="HDFCBANK.NS"
+              style="color: var(--text-main);">HDFC Bank</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="NATCOPHARM.NS"
+              style="color: var(--text-main);">Natco Pharma</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="IEX.NS"
+              style="color: var(--text-main);">IEX</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="AAPL"
+              style="color: var(--text-main);">Apple (US)</button>
+            <button class="btn btn-sm btn-outline-secondary quick-stock-btn" data-ticker="NVDA"
+              style="color: var(--text-main);">Nvidia (US)</button>
           </div>
 
           <!-- Quick Head-to-Head Comparison Chips -->
           <div class="d-flex flex-wrap justify-content-center align-items-center gap-2 mb-4">
             <span class="small text-muted-custom me-1">Head-to-Head Compare:</span>
-            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="HDFCBANK.NS,ICICIBANK.NS">HDFC Bank vs ICICI Bank</button>
-            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="ITC.NS,HINDUNILVR.NS">ITC vs HUL</button>
-            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="TCS.NS,INFY.NS">TCS vs Infosys</button>
-            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="AAPL,MSFT">Apple vs Microsoft</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="HDFCBANK.NS,ICICIBANK.NS">HDFC
+              Bank vs ICICI Bank</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="ITC.NS,HINDUNILVR.NS">ITC vs
+              HUL</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="TCS.NS,INFY.NS">TCS vs
+              Infosys</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="AAPL,MSFT">Apple vs
+              Microsoft</button>
           </div>
 
-          <!-- Custom Query Screener Launch Banner -->
+          <!-- Custom Query Screener Launch CTA -->
           <div class="mb-5">
             <button class="btn btn-accent px-4 py-2 fw-semibold shadow" id="openScreenerFromHomeBtn">
               🔍 Create a Custom Stock Query Screen (Filter by Sector &amp; 10 Sortable Ratios) →
             </button>
           </div>
 
-          <!-- Saved Watchlist Preview on Home Page -->
+          <!-- Saved Watchlist Preview Card -->
           <div class="card glass-card p-3 text-start">
             <div class="d-flex justify-content-between align-items-center mb-2">
-              <span class="fw-semibold">Your Valuation Watchlist (Green = Undervalued • Yellow = Fair • Red = Overvalued)</span>
-              <button class="btn btn-sm btn-link text-accent text-decoration-none" id="openWatchlistFromHomeBtn">View All →</button>
+              <span class="fw-semibold">Your Valuation Watchlist (Green = Undervalued • Yellow = Fair • Red =
+                Overvalued)</span>
+              <button class="btn btn-sm btn-link text-accent text-decoration-none" id="openWatchlistFromHomeBtn">View
+                All →</button>
             </div>
             <div id="homeWatchlistPreview" class="d-flex flex-wrap gap-2">
-              <span class="text-muted-custom small">No stocks saved yet. Search any stock and click "+ Add to Watchlist".</span>
+              <span class="text-muted-custom small">No stocks saved yet. Search any stock and click "+ Add to
+                Watchlist".</span>
             </div>
           </div>
         </div>
@@ -337,28 +408,25 @@
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
           <div>
             <h4 class="fw-bold mb-0">Create a Search Query</h4>
-            <small class="text-muted-custom">Filter stocks by Sector and custom fundamental rules using <code>AND</code> / <code>OR</code> operators.</small>
+            <small class="text-muted-custom">Filter stocks by Sector and custom fundamental rules using <code>AND</code>
+              / <code>OR</code> operators.</small>
           </div>
-          <!-- Preset Screens -->
+          <!-- One-Click Preset Screens -->
           <div class="d-flex flex-wrap gap-1">
-            <button class="btn btn-sm btn-outline-info preset-screen-btn"
-                    data-sector="all"
-                    data-query="Return on Capital Employed - ROCE (%) > 18 AND&#10;Price-to-Earnings (P/E) < 25 AND&#10;Debt-to-Equity (D/E) < 0.5">
+            <button type="button" class="btn btn-sm btn-outline-info preset-screen-btn" data-sector="all"
+              data-query="Return on Capital Employed - ROCE (%) > 18 AND&#10;Price-to-Earnings (P/E) < 25 AND&#10;Debt-to-Equity <= 0.5">
               Quality Compounders
             </button>
-            <button class="btn btn-sm btn-outline-info preset-screen-btn"
-                    data-sector="banking_finance"
-                    data-query="Price-to-Book (P/B) < 2.2 AND&#10;Return on Assets - ROA (%) > 1.2">
+            <button type="button" class="btn btn-sm btn-outline-info preset-screen-btn" data-sector="banking_finance"
+              data-query="Price-to-Book (P/B) < 2.2 AND&#10;Return on Assets - ROA (%) > 1.2">
               Undervalued Banks (P/B &amp; ROA)
             </button>
-            <button class="btn btn-sm btn-outline-info preset-screen-btn"
-                    data-sector="all"
-                    data-query="PEG Ratio < 1.2 AND&#10;Return on Equity - ROE (%) > 15">
+            <button type="button" class="btn btn-sm btn-outline-info preset-screen-btn" data-sector="all"
+              data-query="PEG Ratio < 1.2 AND&#10;Return on Equity - ROE (%) > 15">
               Peter Lynch GARP (PEG &lt; 1.2)
             </button>
-            <button class="btn btn-sm btn-outline-info preset-screen-btn"
-                    data-sector="all"
-                    data-query="Piotroski F-Score (0-9) >= 7 AND&#10;Free Cash Flow Yield (%) > 2">
+            <button type="button" class="btn btn-sm btn-outline-info preset-screen-btn" data-sector="all"
+              data-query="Piotroski F-Score (0-9) >= 7 AND&#10;Free Cash Flow Yield (%) > 2">
               Strong F-Score &amp; FCF
             </button>
           </div>
@@ -384,35 +452,98 @@
           <div class="col-md-7 d-none" id="screenerCustomTickersBox">
             <label class="form-label small fw-semibold text-muted-custom mb-1">Custom Tickers (Comma-separated)</label>
             <input type="text" id="screenerCustomTickersInput" class="form-control form-control-sm form-control-themed"
-                   placeholder="e.g., HDFCBANK.NS, ICICIBANK.NS, ITC.NS, TCS.NS, AAPL" />
+              placeholder="e.g., HDFCBANK.NS, ICICIBANK.NS, ITC.NS, TCS.NS, AAPL" />
           </div>
         </div>
 
-        <!-- Query Textarea + Custom Query Example Side Panel -->
+        <!-- Query Input + Side Live Ratio Preview Panel -->
         <div class="row g-3">
-       <div class="col-lg-7">
+          <div class="col-lg-7">
             <label class="form-label small fw-semibold mb-1">Query</label>
             <div class="position-relative" id="screenerQueryWrapper">
               <textarea id="screenerQueryInput" rows="5" class="form-control form-control-themed font-monospace"
-                        autocomplete="off" spellcheck="false"
-                        placeholder="Market Capitalization > 500 AND&#10;Price-to-Earnings (P/E) < 25 AND&#10;Return on Capital Employed - ROCE (%) > 15%"></textarea>
+                autocomplete="off" spellcheck="false"
+                placeholder="Market Capitalization > 500 AND&#10;Price-to-Earnings (P/E) < 25 AND&#10;Return on Capital Employed - ROCE (%) > 15%"></textarea>
               <div id="queryAutocompleteMenu" class="query-autocomplete-menu d-none"></div>
             </div>
+
+            <!-- Query Action Bar (Run Query, Clear & Show All Ratios Gallery Toggle) -->
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
+              <div class="d-flex gap-2">
+                <button type="button" class="btn btn-accent fw-semibold px-4" id="runScreenerQueryBtn">▶ RUN THIS
+                  QUERY</button>
+                <button type="button" class="btn btn-outline-secondary" id="clearScreenerQueryBtn">Clear</button>
+              </div>
+              <button type="button" class="btn btn-outline-info btn-sm fw-semibold" id="openScreenerRatiosHelperBtn">🧪
+                SHOW ALL RATIOS (78+)</button>
+            </div>
+          </div>
+
           <div class="col-lg-5">
-            <div class="p-3 rounded h-100" style="background: rgba(30, 58, 138, 0.25); border: 1px solid rgba(96, 165, 250, 0.35);">
-              <h6 class="fw-bold mb-2">Custom query example</h6>
-              <pre class="small mb-2" style="color: #93c5fd; white-space: pre-wrap;">Market Capitalization &gt; 500 AND
-Price-to-Earnings (P/E) &lt; 25 AND
-Return on Capital Employed - ROCE (%) &gt; 18%</pre>
-              <div class="small text-muted-custom">
-                Supports shorthand aliases too: <code>PE</code>, <code>PB</code>, <code>PEG</code>, <code>ROE</code>, <code>ROCE</code>, <code>ROA</code>, <code>ROIC</code>, <code>CROIC</code>, <code>OPM</code>, <code>Debt to Equity</code>, <code>Int Coverage</code>, <code>FCF Yield</code>, <code>Piotroski</code>, and <code>Graham Score</code>. Leave blank to list all companies in the selected sector.
+            <div class="p-3 rounded h-100"
+              style="background: rgba(30, 58, 138, 0.25); border: 1px solid rgba(96, 165, 250, 0.35);">
+              <h6 class="fw-bold mb-2" id="queryHelperTitle">Custom query example</h6>
+              <p class="small mb-2" id="queryHelperDesc" style="color: #93c5fd;">
+                Market Capitalization &gt; 500 AND Price-to-Earnings (P/E) &lt; 25 AND Return on Capital Employed - ROCE
+                (%) &gt; 18%
+              </p>
+              <div class="small text-muted-custom" id="queryHelperMeta">
+                Supports shorthand aliases: <code>PE</code>, <code>PB</code>, <code>PEG</code>, <code>ROE</code>,
+                <code>ROCE</code>, <code>ROA</code>, <code>ROIC</code>, <code>CROIC</code>, <code>OPM</code>,
+                <code>Debt to Equity</code>, <code>Int Coverage</code>, <code>FCF Yield</code>, <code>Piotroski</code>,
+                and <code>Graham Score</code>. Leave blank to list all companies in the selected sector.
               </div>
             </div>
           </div>
         </div>
 
+        <!-- Inline Screener.in-Style Ratio Gallery (Toggled by SHOW ALL RATIOS) -->
+        <div id="inlineRatioGallery" class="mt-4 pt-3 border-top border-secondary-subtle d-none">
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h5 class="fw-bold mb-0">Ratio Gallery</h5>
+            <!-- Quick Operator Insertion Buttons -->
+            <div class="btn-group btn-group-sm screener-pill-group" role="group">
+              <button type="button" class="btn query-op-btn" data-op="+">+</button>
+              <button type="button" class="btn query-op-btn" data-op="-">-</button>
+              <button type="button" class="btn query-op-btn" data-op="/">/</button>
+              <button type="button" class="btn query-op-btn" data-op="*">*</button>
+              <button type="button" class="btn query-op-btn" data-op=">">&gt;</button>
+              <button type="button" class="btn query-op-btn" data-op="<">&lt;</button>
+              <button type="button" class="btn query-op-btn fw-semibold" data-op="AND">AND</button>
+              <button type="button" class="btn query-op-btn fw-semibold" data-op="OR">OR</button>
+            </div>
+          </div>
+
+          <!-- Category Filter Tabs + Search Input -->
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <ul class="nav nav-pills gap-1 small" id="galleryCategoryTabs">
+              <li class="nav-item"><button type="button" class="nav-link active btn-sm py-1 px-2" data-gcat="all">All
+                  Ratios</button></li>
+              <li class="nav-item"><button type="button" class="nav-link btn-sm py-1 px-2" data-gcat="most_used">Most
+                  Used</button></li>
+              <li class="nav-item"><button type="button" class="nav-link btn-sm py-1 px-2"
+                  data-gcat="valuation">Valuation</button></li>
+              <li class="nav-item"><button type="button" class="nav-link btn-sm py-1 px-2"
+                  data-gcat="profitability">Profitability</button></li>
+              <li class="nav-item"><button type="button" class="nav-link btn-sm py-1 px-2"
+                  data-gcat="growth_variance">Growth</button></li>
+              <li class="nav-item"><button type="button" class="nav-link btn-sm py-1 px-2" data-gcat="solvency_debt">Debt
+                  &amp; Solvency</button></li>
+              <li class="nav-item"><button type="button" class="nav-link btn-sm py-1 px-2"
+                  data-gcat="efficiency_cashflow">Cash Flow &amp; Scores</button></li>
+            </ul>
+            <input type="text" id="galleryRatioSearchInput"
+              class="form-control form-control-sm form-control-themed w-auto"
+              placeholder="Search ratio (e.g., roce, pb, fcf)..." />
+          </div>
+
+          <!-- Clickable Ratio Chips Container -->
+          <div class="d-flex flex-wrap gap-2" id="galleryRatioChips"></div>
+        </div>
+
         <!-- Saved Queries Strip -->
-        <div class="mt-3 pt-3 border-top border-secondary-subtle d-flex align-items-center flex-wrap gap-2" id="savedQueriesStrip">
+        <div class="mt-3 pt-3 border-top border-secondary-subtle d-flex align-items-center flex-wrap gap-2"
+          id="savedQueriesStrip">
           <span class="small text-muted-custom">Saved Queries:</span>
           <span class="small text-muted-custom" id="noSavedQueriesText">None saved yet.</span>
         </div>
@@ -426,9 +557,12 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
             <small class="text-muted-custom" id="screenerResultSummary">0 results found</small>
           </div>
           <div class="d-flex flex-wrap gap-2">
-            <button type="button" class="btn btn-sm btn-accent fw-semibold" id="saveScreenerQueryBtn">☁ SAVE THIS QUERY</button>
-            <button type="button" class="btn btn-sm btn-outline-success" id="downloadScreenerPdfBtn">📄 EXPORT PDF</button>
-            <button type="button" class="btn btn-sm btn-outline-info" id="openEditColumnsBtn">⚙ EDIT COLUMNS (10 RATIOS)</button>
+            <button type="button" class="btn btn-sm btn-accent fw-semibold" id="saveScreenerQueryBtn">☁ SAVE THIS
+              QUERY</button>
+            <button type="button" class="btn btn-sm btn-outline-success" id="downloadScreenerPdfBtn">📄 EXPORT
+              PDF</button>
+            <button type="button" class="btn btn-sm btn-outline-info" id="openEditColumnsBtn">⚙ EDIT COLUMNS (10
+              RATIOS)</button>
           </div>
         </div>
 
@@ -449,28 +583,34 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
           <div>
             <h4 class="fw-bold mb-0"><span class="text-accent">Head-to-Head</span> Equity Comparison</h4>
-            <small class="text-muted-custom">Compare 2 to 3 companies side-by-side across Valuation, Profitability, Free Cash Flow, Guru Scores &amp; Sector Fit.</small>
+            <small class="text-muted-custom">Compare 2 to 3 companies side-by-side across Valuation, Profitability,
+              Free Cash Flow, Guru Scores &amp; Sector Fit.</small>
           </div>
           <div class="d-flex gap-2">
-            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="HDFCBANK.NS,ICICIBANK.NS">HDFC vs ICICI</button>
-            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="TCS.NS,INFY.NS,WIPRO.NS">IT Trio</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="HDFCBANK.NS,ICICIBANK.NS">HDFC
+              vs ICICI</button>
+            <button class="btn btn-sm btn-outline-info quick-compare-btn" data-tickers="TCS.NS,INFY.NS,WIPRO.NS">IT
+              Trio</button>
           </div>
         </div>
 
         <div class="row g-2 align-items-end">
           <div class="col-md-3 position-relative">
             <label class="form-label small text-muted-custom mb-1">Stock 1 (Required)</label>
-            <input type="text" id="cmpInput1" class="form-control form-control-sm form-control-themed" placeholder="e.g., HDFCBANK.NS" autocomplete="off" />
+            <input type="text" id="cmpInput1" class="form-control form-control-sm form-control-themed"
+              placeholder="e.g., HDFCBANK.NS" autocomplete="off" />
             <div id="cmpDropdown1" class="list-group shadow-lg d-none"></div>
           </div>
           <div class="col-md-3 position-relative">
             <label class="form-label small text-muted-custom mb-1">Stock 2 (Required)</label>
-            <input type="text" id="cmpInput2" class="form-control form-control-sm form-control-themed" placeholder="e.g., ICICIBANK.NS" autocomplete="off" />
+            <input type="text" id="cmpInput2" class="form-control form-control-sm form-control-themed"
+              placeholder="e.g., ICICIBANK.NS" autocomplete="off" />
             <div id="cmpDropdown2" class="list-group shadow-lg d-none"></div>
           </div>
           <div class="col-md-3 position-relative">
             <label class="form-label small text-muted-custom mb-1">Stock 3 (Optional)</label>
-            <input type="text" id="cmpInput3" class="form-control form-control-sm form-control-themed" placeholder="e.g., KOTAKBANK.NS" autocomplete="off" />
+            <input type="text" id="cmpInput3" class="form-control form-control-sm form-control-themed"
+              placeholder="e.g., KOTAKBANK.NS" autocomplete="off" />
             <div id="cmpDropdown3" class="list-group shadow-lg d-none"></div>
           </div>
           <div class="col-md-3 d-flex gap-2">
@@ -485,12 +625,13 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
         <!-- Summary Header Cards -->
         <div class="row g-3 mb-4" id="compareSummaryCards"></div>
 
-        <!-- Overlay Chart (Indexed Return / ROE / FCF / Sales) -->
+        <!-- Overlay Chart -->
         <div class="card glass-card p-3 mb-4">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <h6 class="fw-bold mb-0">Multi-Year Historical Comparison Chart</h6>
             <div class="btn-group btn-group-sm screener-pill-group" id="compareChartModeGroup">
-              <button type="button" class="btn cmp-chart-btn active" data-cmode="indexed_price">Normalized Price (Base 100)</button>
+              <button type="button" class="btn cmp-chart-btn active" data-cmode="indexed_price">Normalized Price (Base
+                100)</button>
               <button type="button" class="btn cmp-chart-btn" data-cmode="sales">Sales Trend</button>
               <button type="button" class="btn cmp-chart-btn" data-cmode="net_profit">Net Profit Trend</button>
               <button type="button" class="btn cmp-chart-btn" data-cmode="fcf">Free Cash Flow</button>
@@ -507,11 +648,15 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <div>
               <h5 class="fw-bold mb-0">Side-by-Side Fundamental &amp; Guru Matrix</h5>
-              <small class="text-muted-custom">Green cells automatically highlight the stronger metric in each row.</small>
+              <small class="text-muted-custom">Green cells automatically highlight the stronger metric in each
+                row.</small>
             </div>
             <div class="d-flex gap-2">
-              <button class="btn btn-sm btn-outline-success" id="downloadComparePdfBtn">📄 Download Comparison PDF</button>
-              <input type="text" id="compareFilterInput" class="form-control form-control-sm form-control-themed w-auto" placeholder="Filter comparison metrics..." />
+              <button class="btn btn-sm btn-outline-success" id="downloadComparePdfBtn">📄 Download Comparison
+                PDF</button>
+              <input type="text" id="compareFilterInput"
+                class="form-control form-control-sm form-control-themed w-auto"
+                placeholder="Filter comparison metrics..." />
             </div>
           </div>
           <div class="table-responsive">
@@ -531,7 +676,8 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
       <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
           <h3 class="fw-bold mb-0">Valuation Watchlist</h3>
-          <small class="text-muted-custom">Color-coded automatically: Green (Undervalued) • Yellow (Fairly Valued) • Red (Overvalued)</small>
+          <small class="text-muted-custom">Color-coded automatically: Green (Undervalued) • Yellow (Fairly Valued) •
+            Red (Overvalued)</small>
         </div>
         <button class="btn btn-sm btn-accent" id="refreshWatchlistBtn">Refresh Live Prices &amp; Verdicts</button>
       </div>
@@ -551,9 +697,11 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
               <span class="badge bg-secondary" id="compTicker">—</span>
               <span class="badge" id="lynchCategoryBadge">—</span>
               <span class="badge fs-6" id="verdictBadge">—</span>
-              <button class="btn btn-sm btn-outline-warning ms-1" id="toggleWatchlistStockBtn">+ Add to Watchlist</button>
+              <button class="btn btn-sm btn-outline-warning ms-1" id="toggleWatchlistStockBtn">+ Add to
+                Watchlist</button>
               <button class="btn btn-sm btn-outline-info" id="compareThisStockBtn">⇄ Compare Peer</button>
-              <button type="button" class="btn btn-sm btn-outline-success" id="downloadPdfReportBtn">⬇ Download PDF Report</button>
+              <button type="button" class="btn btn-sm btn-outline-success" id="downloadPdfReportBtn">⬇ Download PDF
+                Report</button>
             </div>
             <div class="text-muted-custom small mt-1" id="compMeta">—</div>
           </div>
@@ -566,12 +714,15 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
         <!-- Custom Interactive Valuation Controls -->
         <div class="row g-2 mt-3 pt-3 border-top border-secondary-subtle align-items-end">
           <div class="col-6 col-md-2">
-            <label class="form-label small text-muted-custom mb-1">Graham Multiplier (<span id="grahamMultVal">22.5</span>)</label>
-            <input type="number" step="0.5" min="1" max="100" id="grahamMultInput" value="22.5" class="form-control form-control-sm form-control-themed" />
+            <label class="form-label small text-muted-custom mb-1">Graham Multiplier (<span
+                id="grahamMultVal">22.5</span>)</label>
+            <input type="number" step="0.5" min="1" max="100" id="grahamMultInput" value="22.5"
+              class="form-control form-control-sm form-control-themed" />
           </div>
           <div class="col-6 col-md-3">
             <label class="form-label small text-muted-custom mb-1">Growth Rate % (Blank = 5Y Hist)</label>
-            <input type="number" step="0.5" id="growthInput" placeholder="Auto 5Y CAGR" class="form-control form-control-sm form-control-themed" />
+            <input type="number" step="0.5" id="growthInput" placeholder="Auto 5Y CAGR"
+              class="form-control form-control-sm form-control-themed" />
           </div>
           <div class="col-6 col-md-2">
             <label class="form-label small text-muted-custom mb-1">Projection Horizon (Years)</label>
@@ -583,16 +734,18 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
           </div>
           <div class="col-6 col-md-2">
             <label class="form-label small text-muted-custom mb-1">Bond / Discount Yield %</label>
-            <input type="number" step="0.25" id="yieldInput" value="7.0" class="form-control form-control-sm form-control-themed" />
+            <input type="number" step="0.25" id="yieldInput" value="7.0"
+              class="form-control form-control-sm form-control-themed" />
           </div>
           <div class="col-12 col-md-3 d-flex gap-2">
-            <button id="recalcBtn" class="btn btn-sm btn-accent w-100 fw-semibold">Recalculate Intrinsic &amp; Forecast</button>
+            <button id="recalcBtn" class="btn btn-sm btn-accent w-100 fw-semibold">Recalculate Intrinsic &amp;
+              Forecast</button>
             <button id="resetParamsBtn" class="btn btn-sm btn-outline-secondary" title="Reset defaults">Reset</button>
           </div>
         </div>
       </div>
 
-      <!-- Sector-Specific Investor Playbook (Above Multi-Guru Advisor) -->
+      <!-- Sector-Specific Investor Playbook -->
       <div class="card glass-card p-3 mb-4" id="sectorAnalysisCard">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
           <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -615,9 +768,18 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
           </div>
         </div>
         <div class="row g-3 small">
-          <div class="col-md-4"><div class="p-2 rounded border border-secondary-subtle h-100"><strong>Benjamin Graham Lens:</strong> <span id="aiGrahamText"></span></div></div>
-          <div class="col-md-4"><div class="p-2 rounded border border-secondary-subtle h-100"><strong>Warren Buffett Lens:</strong> <span id="aiBuffettText"></span></div></div>
-          <div class="col-md-4"><div class="p-2 rounded border border-secondary-subtle h-100"><strong>Peter Lynch Lens:</strong> <span id="aiLynchText"></span></div></div>
+          <div class="col-md-4">
+            <div class="p-2 rounded border border-secondary-subtle h-100"><strong>Benjamin Graham Lens:</strong> <span
+                id="aiGrahamText"></span></div>
+          </div>
+          <div class="col-md-4">
+            <div class="p-2 rounded border border-secondary-subtle h-100"><strong>Warren Buffett Lens:</strong> <span
+                id="aiBuffettText"></span></div>
+          </div>
+          <div class="col-md-4">
+            <div class="p-2 rounded border border-secondary-subtle h-100"><strong>Peter Lynch Lens:</strong> <span
+                id="aiLynchText"></span></div>
+          </div>
         </div>
       </div>
 
@@ -637,12 +799,14 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
               <button type="button" class="btn tf-btn" data-tf="10Y">10Yr</button>
               <button type="button" class="btn tf-btn active" data-tf="MAX">Max</button>
             </div>
-            <div class="input-group input-group-sm" style="width: 112px;" title="Enter custom years (e.g., 2, 4, 7, 12) and press Enter">
+            <div class="input-group input-group-sm" style="width: 112px;"
+              title="Enter custom years (e.g., 2, 4, 7, 12) and press Enter">
               <input type="number" id="customTfYearsInput" min="1" max="50" step="1"
-                     class="form-control form-control-themed text-center" placeholder="Custom" />
+                class="form-control form-control-themed text-center" placeholder="Custom" />
               <span class="input-group-text form-control-themed text-muted-custom">Yr</span>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-success fw-semibold" id="returnToggleBtn">Return</button>
+            <button type="button" class="btn btn-sm btn-outline-success fw-semibold"
+              id="returnToggleBtn">Return</button>
             <span id="periodReturnReadout" class="badge bg-dark border border-secondary fs-6 d-none"></span>
             <span id="dragRangeBanner" class="badge bg-dark border border-info text-info fs-6 d-none"></span>
           </div>
@@ -654,20 +818,27 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
             </div>
             <div class="dropdown">
               <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
-                      style="color: var(--text-main); border-color: var(--border-subtle);">
+                style="color: var(--text-main); border-color: var(--border-subtle);">
                 More Charts
               </button>
               <ul class="dropdown-menu dropdown-menu-end shadow theme-dropdown">
-                <li><button class="dropdown-item chart-mode-btn" data-mode="fcf_margin">Free Cash Flow &amp; FCF Margin</button></li>
-                <li><button class="dropdown-item chart-mode-btn" data-mode="cfo_capex">Operating Cash Flow vs. CapEx</button></li>
-                <li><hr class="dropdown-divider border-secondary-subtle"></li>
-                <li><button class="dropdown-item chart-mode-btn" data-mode="sales_margin">Sales &amp; Margin</button></li>
+                <li><button class="dropdown-item chart-mode-btn" data-mode="fcf_margin">Free Cash Flow &amp; FCF
+                    Margin</button></li>
+                <li><button class="dropdown-item chart-mode-btn" data-mode="cfo_capex">Operating Cash Flow vs.
+                    CapEx</button></li>
+                <li>
+                  <hr class="dropdown-divider border-secondary-subtle">
+                </li>
+                <li><button class="dropdown-item chart-mode-btn" data-mode="sales_margin">Sales &amp; Margin</button>
+                </li>
                 <li><button class="dropdown-item chart-mode-btn" data-mode="ev_ebitda">EV / EBITDA</button></li>
                 <li><button class="dropdown-item chart-mode-btn" data-mode="pb">Price to Book (P/B)</button></li>
-                <li><button class="dropdown-item chart-mode-btn" data-mode="mcap_sales">Market Cap / Sales</button></li>
+                <li><button class="dropdown-item chart-mode-btn" data-mode="mcap_sales">Market Cap / Sales</button>
+                </li>
                 <li><button class="dropdown-item chart-mode-btn" data-mode="debt">Total Debt (₹ / $)</button></li>
                 <li><button class="dropdown-item chart-mode-btn" data-mode="debt_equity">Debt to Equity</button></li>
-                <li><button class="dropdown-item chart-mode-btn" data-mode="cash_reserves">Cash &amp; Reserves</button></li>
+                <li><button class="dropdown-item chart-mode-btn" data-mode="cash_reserves">Cash &amp;
+                    Reserves</button></li>
               </ul>
             </div>
           </div>
@@ -698,7 +869,8 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
               <small class="text-muted-custom" id="projAssumptionsTag"></small>
             </div>
             <canvas id="priceProjectionChart" height="190"></canvas>
-            <div id="projChartNoData" class="text-center text-muted-custom small py-2 d-none">No data available for projection.</div>
+            <div id="projChartNoData" class="text-center text-muted-custom small py-2 d-none">No data available for
+              projection.</div>
           </div>
         </div>
         <div class="col-lg-6">
@@ -731,17 +903,23 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
           <div>
             <h5 class="fw-bold mb-0">Complete 78-Ratio Fundamental Screener</h5>
-            <small class="text-muted-custom">Click any ratio card below to inspect its formula, purpose, ideal benchmark, and worked example.</small>
+            <small class="text-muted-custom">Click any ratio card below to inspect its formula, purpose, ideal
+              benchmark, and worked example.</small>
           </div>
-          <input type="text" id="ratioFilterInput" class="form-control form-control-sm form-control-themed w-auto" placeholder="Filter 78 ratios..." />
+          <input type="text" id="ratioFilterInput" class="form-control form-control-sm form-control-themed w-auto"
+            placeholder="Filter 78 ratios..." />
         </div>
         <ul class="nav nav-pills mb-3 gap-1" id="ratioTabs">
           <li class="nav-item"><button class="nav-link active btn-sm" data-cat="all">All 78 Ratios</button></li>
           <li class="nav-item"><button class="nav-link btn-sm" data-cat="valuation">Valuation</button></li>
-          <li class="nav-item"><button class="nav-link btn-sm" data-cat="profitability">Profitability &amp; Returns</button></li>
-          <li class="nav-item"><button class="nav-link btn-sm" data-cat="growth_variance">Growth &amp; Variances</button></li>
-          <li class="nav-item"><button class="nav-link btn-sm" data-cat="solvency_debt">Debt &amp; Solvency</button></li>
-          <li class="nav-item"><button class="nav-link btn-sm" data-cat="efficiency_cashflow">Efficiency, Cash Flow &amp; Scores</button></li>
+          <li class="nav-item"><button class="nav-link btn-sm" data-cat="profitability">Profitability &amp;
+              Returns</button></li>
+          <li class="nav-item"><button class="nav-link btn-sm" data-cat="growth_variance">Growth &amp;
+              Variances</button></li>
+          <li class="nav-item"><button class="nav-link btn-sm" data-cat="solvency_debt">Debt &amp; Solvency</button>
+          </li>
+          <li class="nav-item"><button class="nav-link btn-sm" data-cat="efficiency_cashflow">Efficiency, Cash Flow
+              &amp; Scores</button></li>
         </ul>
         <div class="row g-2" id="ratiosGrid"></div>
       </div>
@@ -760,15 +938,18 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
         </div>
         <div class="modal-body">
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <span class="small text-muted-custom">Selected: <strong id="selectedColCountBadge" class="text-accent">10 / 10</strong></span>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="resetDefaultColsBtn">Reset Default 10</button>
+            <span class="small text-muted-custom">Selected: <strong id="selectedColCountBadge" class="text-accent">10
+                / 10</strong></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="resetDefaultColsBtn">Reset Default
+              10</button>
           </div>
           <input type="text" id="columnSearchInput" class="form-control form-control-sm form-control-themed mb-3"
-                 placeholder="Search ratio name to add/remove column..." />
+            placeholder="Search ratio name to add/remove column..." />
           <div class="row g-2" id="editColumnsCheckboxes"></div>
         </div>
         <div class="modal-footer border-secondary-subtle">
-          <button type="button" class="btn btn-sm btn-accent fw-semibold" data-bs-dismiss="modal" id="applyScreenerColumnsBtn">Apply Columns</button>
+          <button type="button" class="btn btn-sm btn-accent fw-semibold" data-bs-dismiss="modal"
+            id="applyScreenerColumnsBtn">Apply Columns</button>
         </div>
       </div>
     </div>
@@ -786,7 +967,8 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
         </div>
         <div class="modal-body" id="guideModalBody"></div>
         <div class="modal-footer border-secondary-subtle justify-content-between">
-          <span class="small text-muted-custom">Click any ratio card on the dashboard for instant formula &amp; worked example lookup.</span>
+          <span class="small text-muted-custom">Click any ratio card on the dashboard for instant formula &amp; worked
+            example lookup.</span>
           <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
         </div>
       </div>
@@ -794,7 +976,8 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="/static/ratios_guide.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/ratios_guide.js?v=5"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
+
 </html>

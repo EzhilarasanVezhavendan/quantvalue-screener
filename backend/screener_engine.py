@@ -268,6 +268,46 @@ def _resolve_lowercase_key(raw_field_lower: str, lower_keys: list[str]) -> str |
 
 def parse_screener_query(query_str: str, lower_keys: list[str]) -> list[list[tuple[str, str, float]]]:
     """
+    Normalizes the query string to lowercase once, strips trailing AND/OR keywords,
+    and parses OR-separated blocks of AND-separated conditions into (lowercase_key, op, float_target).
+    """
+    q_low = (query_str or "").strip().lower()
+    if not q_low:
+        return []
+
+    # Strip trailing 'and' or 'or' if the user left one at the end of a line
+    q_low = re.sub(r"(?:\b(?:and|or)\b\s*)+$", "", q_low).strip()
+    if not q_low:
+        return []
+
+    or_blocks = _OR_SPLIT_REGEX.split(q_low)
+    parsed_or_groups = []
+
+    for block in or_blocks:
+        and_parts = _AND_SPLIT_REGEX.split(block.strip())
+        and_conditions = []
+        for part in and_parts:
+            part = part.strip().strip("()")
+            if not part:
+                continue
+            m = _CLAUSE_REGEX.match(part)
+            if not m:
+                raise ValueError(
+                    f"Incomplete or invalid condition: '{part}'. Format each rule as '<Ratio> <Operator> <Number>' (e.g., 'pe < 20')."
+                )
+            raw_field, op, num_str = m.group(1), m.group(2), m.group(3)
+            resolved_key = _resolve_lowercase_key(raw_field, lower_keys)
+            if not resolved_key:
+                raise ValueError(
+                    f"Unknown ratio '{raw_field.strip()}'. Click 'SHOW ALL RATIOS' to insert a valid ratio name."
+                )
+            and_conditions.append((resolved_key, op, float(num_str)))
+
+        if and_conditions:
+            parsed_or_groups.append(and_conditions)
+
+    return parsed_or_groups
+    """
     Normalizes the query string to lowercase once and parses OR-separated blocks
     of AND-separated conditions into (lowercase_key, operator, float_target).
     """

@@ -282,6 +282,7 @@ def api_screener_run(payload: ScreenerQueryPayload):
         )
         return _sanitize_json(result)
     except ValueError as ve:
+        log_error("SCREENER_BAD_QUERY", str(ve), payload.sector)
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         log_error("SCREENER_CRASH", str(e), payload.sector)
