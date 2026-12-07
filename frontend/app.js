@@ -13,7 +13,8 @@
  *        - Dynamic ratio count badge ("SHOW ALL RATIOS (N)").
  *        - Customizable 10-column table with ascending/descending sorting.
  *   6. Head-to-head 2-to-3 stock comparison (overlay chart + winner matrix).
- *   7. Interactive multi-metric Chart.js visualizations with crosshair & drag-CAGR.
+ *   7. Interactive multi-metric Chart.js visualizations (Price, PE, P/B, BVPS,
+ *      FCF, CFO vs CapEx, Sales & Margin, EV/EBITDA, Debt, Cash) with drag-CAGR.
  *   8. Sector playbooks, Guru scorecards, 78+ ratio grid, and Ratio Guide modal.
  *   9. 3-Color Valuation Watchlist (Undervalued / Fair / Overvalued).
  *  10. Direct one-click PDF report generation (Dashboard, Comparison, Screener).
@@ -57,10 +58,6 @@ const DEFAULT_SCREENER_COLUMNS = [
 // 2. SAFE STORAGE, ESCAPING & TELEMETRY UTILITIES
 // ============================================================================
 
-/**
- * Safely reads and parses JSON from localStorage without throwing if storage
- * is corrupted, full, or blocked by browser privacy settings.
- */
 function readLocalJson(key, fallbackValue) {
   try {
     const raw = localStorage.getItem(key);
@@ -70,19 +67,12 @@ function readLocalJson(key, fallbackValue) {
   }
 }
 
-/**
- * Safely serializes and writes JSON to localStorage.
- */
 function writeLocalJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (_) {}
 }
 
-/**
- * Escapes HTML special characters so dynamic company names or ratio titles
- * never break DOM attributes or cause XSS issues.
- */
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -99,9 +89,6 @@ if (!Array.isArray(activeScreenerColumns) || activeScreenerColumns.length === 0)
 let screenerSortCol = "Return on Capital Employed - ROCE (%)";
 let screenerSortDir = "desc";
 
-/**
- * Sends non-blocking frontend telemetry events to the backend analytics logger.
- */
 function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
   fetch("/api/log", {
     method: "POST",
@@ -114,10 +101,6 @@ function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
 // 3. SPA VIEW NAVIGATION & URL STATE PERSISTENCE
 // ============================================================================
 
-/**
- * Switches between the 5 primary SPA views (home, screener, compare, watchlist,
- * dashboard) and updates the browser URL history entry when requested.
- */
 function showView(viewName, updateUrl = true) {
   $("homeView")?.classList.toggle("d-none", viewName !== "home");
   $("screenerView")?.classList.toggle("d-none", viewName !== "screener");
@@ -175,10 +158,6 @@ $("openWatchlistFromHomeBtn")?.addEventListener("click", () => showView("watchli
 // 4. APPEARANCE THEME ENGINE (Cosmic Purple | Pure Black | Clean White)
 // ============================================================================
 
-/**
- * Applies the selected CSS variable theme and re-renders active charts so
- * axis tick colors stay legible in both dark and daylight modes.
- */
 function applyTheme(themeName) {
   const validThemes = ["purple", "black", "white"];
   const safeTheme = validThemes.includes(themeName) ? themeName : "purple";
@@ -210,10 +189,6 @@ document.querySelectorAll(".theme-option").forEach((btn) => {
 // 5. DEBOUNCED COMPANY AUTOCOMPLETE & SMART TICKER RESOLUTION
 // ============================================================================
 
-/**
- * Binds debounced search autocomplete (300ms) and Enter/Button submission to a
- * search input + dropdown pair.
- */
 function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
   if (!inputEl || !dropdownEl) return;
   let timer = null;
@@ -260,7 +235,6 @@ function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
     }, 300);
   });
 
-  // Hide dropdown when clicking outside
   document.addEventListener("click", (e) => {
     if (!inputEl.contains(e.target) && !dropdownEl.contains(e.target)) {
       dropdownEl.classList.add("d-none");
@@ -275,13 +249,11 @@ function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
     inputEl.value = "";
     dropdownEl.classList.add("d-none");
 
-    // If user typed an explicit symbol (e.g., AAPL, NVDA, ITC.NS), load directly
     if (val.includes(".") || (val === val.toUpperCase() && !val.includes(" "))) {
       loadStock(val.includes(".") ? val.toUpperCase() : `${val.toUpperCase()}.NS`);
       return;
     }
 
-    // Otherwise resolve company name via search endpoint first
     try {
       const res = await fetch(`/api/search?q=${encodeURIComponent(val)}`);
       const data = await res.json();
@@ -311,11 +283,15 @@ bindSearchPair($("cmpInput2"), $("cmpDropdown2"), null, () => {});
 bindSearchPair($("cmpInput3"), $("cmpDropdown3"), null, () => {});
 
 document.querySelectorAll(".quick-stock-btn").forEach((btn) => {
-  btn.addEventListener("click", () => loadStock(btn.dataset.ticker));
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (btn.dataset.ticker) loadStock(btn.dataset.ticker);
+  });
 });
 
 document.querySelectorAll(".quick-compare-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
     const list = (btn.dataset.tickers || "").split(",").map((s) => s.trim()).filter(Boolean);
     loadComparison(list);
   });
@@ -385,10 +361,6 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
   ])
 );
 
-/**
- * Updates the "SHOW ALL RATIOS (N)" button label dynamically based on the exact
- * number of available ratios in the screener engine.
- */
 function updateShowAllRatiosCount() {
   const btn = $("openScreenerRatiosHelperBtn");
   if (!btn) return;
@@ -399,10 +371,6 @@ function updateShowAllRatiosCount() {
     : `🧪 SHOW ALL RATIOS (${totalCount})`;
 }
 
-/**
- * Inserts a ratio name or operator (+, -, /, *, >, <, AND, OR) cleanly at the
- * user's current cursor position inside #screenerQueryInput.
- */
 function insertTextAtQueryCursor(snippet, addTrailingSpace = true) {
   const ta = $("screenerQueryInput");
   if (!ta) return;
@@ -418,10 +386,6 @@ function insertTextAtQueryCursor(snippet, addTrailingSpace = true) {
   ta.setSelectionRange(nextPos, nextPos);
 }
 
-/**
- * Updates the blue right-hand Query Helper Card (matching Screener.in) to show
- * the formula, purpose, and benchmark of whichever ratio the user hovers or selects.
- */
 function updateQuerySideHelperCard(metricName) {
   const titleEl = $("queryHelperTitle");
   const descEl = $("queryHelperDesc");
@@ -440,10 +404,6 @@ function updateQuerySideHelperCard(metricName) {
   }
 }
 
-/**
- * Initializes Screener.in-style cursor-following floating autocomplete on the
- * Query textarea with ArrowUp/ArrowDown navigation, Enter/Tab selection, and mouse hover.
- */
 (function initScreenerQueryAutocomplete() {
   const ta = $("screenerQueryInput");
   const menu = $("queryAutocompleteMenu");
@@ -602,10 +562,6 @@ function updateQuerySideHelperCard(metricName) {
   });
 })();
 
-/**
- * Renders the inline Screener.in-style Ratio Gallery chips filtered by active
- * category tab and search input.
- */
 let activeGalleryTab = "all";
 
 function renderInlineRatioGallery() {
@@ -649,7 +605,6 @@ function renderInlineRatioGallery() {
   });
 }
 
-// Toggle inline Ratio Gallery open/closed
 $("openScreenerRatiosHelperBtn")?.addEventListener("click", () => {
   const gallery = $("inlineRatioGallery");
   if (!gallery) return;
@@ -660,7 +615,6 @@ $("openScreenerRatiosHelperBtn")?.addEventListener("click", () => {
   }
 });
 
-// Operator buttons (+, -, /, *, >, <, AND, OR) inside Ratio Gallery
 document.querySelectorAll(".query-op-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     const op = btn.dataset.op;
@@ -677,7 +631,6 @@ document.querySelectorAll(".query-op-btn").forEach((btn) => {
   });
 });
 
-// Category tabs inside Ratio Gallery
 document.querySelectorAll("#galleryCategoryTabs .nav-link").forEach((tabBtn) => {
   tabBtn.addEventListener("click", () => {
     document.querySelectorAll("#galleryCategoryTabs .nav-link").forEach((b) => b.classList.remove("active"));
@@ -689,7 +642,6 @@ document.querySelectorAll("#galleryCategoryTabs .nav-link").forEach((tabBtn) => 
 
 $("galleryRatioSearchInput")?.addEventListener("input", renderInlineRatioGallery);
 
-// Sector & Preset Query handlers
 $("screenerSectorSelect")?.addEventListener("change", (e) => {
   $("screenerCustomTickersBox")?.classList.toggle("d-none", e.target.value !== "custom");
 });
@@ -711,9 +663,6 @@ $("clearScreenerQueryBtn")?.addEventListener("click", () => {
 
 $("runScreenerQueryBtn")?.addEventListener("click", executeScreenerQuery);
 
-/**
- * Normalizes query & sector to lowercase and posts to /api/screener/run.
- */
 async function executeScreenerQuery() {
   const sectorVal = ($("screenerSectorSelect")?.value || "all").toLowerCase();
   const queryText = ($("screenerQueryInput")?.value || "").trim().toLowerCase();
@@ -772,10 +721,6 @@ async function executeScreenerQuery() {
   }
 }
 
-/**
- * Renders the matched companies table with 10 editable columns and click-to-sort
- * ascending/descending headers.
- */
 function renderScreenerResultsTable() {
   if (!lastScreenerData) return;
   $("screenerResultsCard").classList.remove("d-none");
@@ -865,7 +810,6 @@ function renderScreenerResultsTable() {
   });
 }
 
-// Edit 10 Screener Columns Modal
 $("openEditColumnsBtn")?.addEventListener("click", () => {
   const allCols =
     lastScreenerData?.available_columns ||
@@ -927,7 +871,6 @@ $("openEditColumnsBtn")?.addEventListener("click", () => {
   new bootstrap.Modal($("editColumnsModal")).show();
 });
 
-// Saved Custom Queries Management
 function getSavedQueries() {
   const list = readLocalJson("qv_saved_queries_v1", []);
   return Array.isArray(list) ? list : [];
@@ -1313,10 +1256,6 @@ $("resetParamsBtn")?.addEventListener("click", () => {
 // 9. SINGLE-STOCK DATA FETCHER & DASHBOARD RENDERER
 // ============================================================================
 
-/**
- * Fetches full fundamental, sector, guru, and forecast data for one ticker
- * and renders the dashboard with full error boundary protection.
- */
 async function loadStock(ticker, updateUrl = true) {
   const cleanTicker = (ticker || "").trim();
   if (!cleanTicker) return;
@@ -1376,10 +1315,6 @@ async function loadStock(ticker, updateUrl = true) {
   }
 }
 
-/**
- * Populates all Company Header, Sector Playbook, Multi-Guru Advisor, Charts,
- * Guru Scorecards, and 78-Ratio Grid sections safely.
- */
 function renderDashboard(data) {
   if (!data || !data.meta) {
     throw new Error("Incomplete stock payload received from server.");
@@ -1451,10 +1386,6 @@ function renderDashboard(data) {
 // 10. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
 // ============================================================================
 
-/**
- * Slices daily price arrays to match preset timeframes (1M, 6M, 1Y, 3Y, 5Y,
- * 7Y, 10Y) or any dynamic custom year count ("4Y", "12Y", etc.).
- */
 function sliceByTimeframe(dates, arraysObj, tf) {
   if (!dates || dates.length === 0 || tf === "MAX") {
     return { dates, ...arraysObj };
@@ -1646,6 +1577,20 @@ function renderMainScreenerChart() {
         ...(medDs ? [medDs] : []),
         { type: "bar", label: `EPS (${cur})`, data: epsBars, backgroundColor: "rgba(99, 102, 241, 0.28)", borderRadius: 3, yAxisID: "y1" },
       ];
+    } else if (activeChartMode === "pb") {
+      primaryValues = sliceArr(hs.pb_history);
+      const medDs = makeMedianDataset(primaryValues, "P/B", "y");
+      datasets = [
+        { type: "line", label: "Price to Book", data: primaryValues, borderColor: "#38bdf8", borderWidth: 2.2, tension: 0.2, yAxisID: "y" },
+        ...(medDs ? [medDs] : []),
+      ];
+    } else if (activeChartMode === "bvps") {
+      primaryValues = sliceArr(hs.bvps);
+      const medDs = makeMedianDataset(primaryValues, "BVPS", "y");
+      datasets = [
+        { type: "bar", label: `Book Value / Share (${cur})`, data: primaryValues, backgroundColor: "rgba(168, 85, 247, 0.72)", borderRadius: 3, yAxisID: "y" },
+        ...(medDs ? [medDs] : []),
+      ];
     } else if (activeChartMode === "fcf_margin") {
       primaryValues = sliceArr(hs.fcf);
       showRightAxis = true;
@@ -1662,13 +1607,6 @@ function renderMainScreenerChart() {
         { type: "bar", label: `Operating Cash Flow (${cur} Cr)`, data: primaryValues, backgroundColor: "rgba(129, 140, 248, 0.72)", borderRadius: 3 },
         { type: "bar", label: `CapEx (${cur} Cr)`, data: sliceArr(hs.capex), backgroundColor: "rgba(245, 158, 11, 0.72)", borderRadius: 3 },
         { type: "line", label: `Free Cash Flow (${cur} Cr)`, data: sliceArr(hs.fcf), borderColor: "#22c55e", borderWidth: 2.3, tension: 0.2 },
-        ...(medDs ? [medDs] : []),
-      ];
-    } else if (activeChartMode === "pb") {
-      primaryValues = sliceArr(hs.pb_history);
-      const medDs = makeMedianDataset(primaryValues, "P/B");
-      datasets = [
-        { type: "line", label: "Price to Book", data: primaryValues, borderColor: "#38bdf8", borderWidth: 2.2, tension: 0.2 },
         ...(medDs ? [medDs] : []),
       ];
     } else if (activeChartMode === "ev_ebitda") {
@@ -1732,11 +1670,13 @@ function renderMainScreenerChart() {
   }
 
   charts.screenerMain = new Chart($("screenerMainChart"), {
+    type: "bar",
     data: { labels, datasets },
     plugins: [hoverCrosshairPlugin],
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: false,
       interaction: { mode: "index", intersect: false },
       onHover: (event, _elements, chart) => {
         if (event && event.x !== null) {
@@ -1788,7 +1728,8 @@ $("customTfYearsInput")?.addEventListener("keydown", (e) => {
 });
 
 document.querySelectorAll(".chart-mode-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
     document.querySelectorAll(".chart-mode-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     activeChartMode = btn.dataset.mode;
@@ -2465,12 +2406,12 @@ if (initialCompare) {
 }
 
 // ============================================================================
-// 16. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
+// 16. SERVICE WORKER CLEANUP / REGISTRATION & OFFLINE DETECTION
 // ============================================================================
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.register("/sw.js").then((reg) => reg.update()).catch(() => {});
   });
 }
 

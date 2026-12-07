@@ -2,24 +2,20 @@ import math
 import numpy as np
 import pandas as pd
 
-# Initialize balance sheet variables upfront to prevent UnboundLocalError on US/incomplete tickers
-equity_cap = None
-reserves = None
-total_debt = None
-net_worth = None
-current_assets = None
-current_liabilities = None
-cash_equiv = None
-inventory = None
-receivables = None
-def _safe_div(num, den, mult=1.0):
+
+# ============================================================================
+# 1. SAFE MATH & STATISTICAL HELPERS
+# ============================================================================
+
+def _safe_div(num, den, mult: float = 1.0):
+    """Safely divides num by den, returning None instead of NaN/Inf on zero or missing inputs."""
     if num is None or den is None or pd.isna(num) or pd.isna(den) or den == 0:
         return None
     return round(float((num / den) * mult), 2)
 
 
 def _cagr(series: pd.Series, years: int):
-    """Computes annualized CAGR (%) over `years` from a chronological pandas Series."""
+    """Computes annualized Compound Annual Growth Rate (%) over `years` periods."""
     s = series.dropna()
     if len(s) <= years:
         return None
@@ -31,7 +27,7 @@ def _cagr(series: pd.Series, years: int):
 
 
 def _growth_variance(series: pd.Series, years: int):
-    """Computes variance of YoY % growth rates over the last `years` periods."""
+    """Computes sample variance of YoY % growth rates over the trailing `years` periods."""
     s = series.dropna()
     if len(s) < years + 1:
         return None
@@ -44,6 +40,7 @@ def _growth_variance(series: pd.Series, years: int):
 
 
 def _past_val(series: pd.Series, years_back: int):
+    """Returns the historical value `years_back` periods prior to the latest period."""
     s = series.dropna()
     if len(s) <= years_back:
         return None
@@ -51,6 +48,7 @@ def _past_val(series: pd.Series, years_back: int):
 
 
 def _avg_last_n(series: pd.Series, n: int):
+    """Returns the arithmetic mean of the trailing `n` valid observations."""
     s = series.dropna()
     if s.empty:
         return None
@@ -68,19 +66,38 @@ def _get_row(df: pd.DataFrame, keywords: list[str]) -> pd.Series:
     return pd.Series(dtype=float)
 
 
+# ============================================================================
+# 2. CORE FUNDAMENTAL RATIO & HISTORICAL SERIES ENGINE
+# ============================================================================
+
 def compute_all_ratios(
     bundle: dict,
     graham_mult: float = 22.5,
     custom_growth: float | None = None,
     bond_yield: float = 7.0,
 ) -> dict:
-    """Computes all fundamental ratios, Free Cash Flow metrics, historical chart series, and Guru inputs."""
+    """
+    Computes all 78+ fundamental ratios, Free Cash Flow metrics, historical chart
+    series (including BVPS), and scalar inputs for Guru & Sector models.
+    """
     info = bundle.get("info", {})
     scr = bundle.get("screener", {})
     tables = scr.get("tables", {})
     top = scr.get("top_ratios", {})
     cmp = float(bundle.get("cmp") or 0.0)
 
+    # Initialize all statement Series upfront to prevent UnboundLocalError on incomplete tickers
+    empty_s = pd.Series(dtype=float)
+    sales = expenses = op_profit = opm_series = interest = depreciation = empty_s
+    net_profit = eps_series = emp_cost = ebit = ebitda = empty_s
+    equity_cap = reserves = borrowings = other_liab = total_liab = empty_s
+    other_assets = total_assets = current_assets = current_liab = empty_s
+    cash_eq = inventory = receivables = working_capital = net_worth = capital_employed = empty_s
+    cfo = cfi = capex_raw = net_cf = empty_s
+
+    # ------------------------------------------------------------------------
+    # Branch A: Indian Equities (Screener.in Consolidated / Standalone Tables)
+    # ------------------------------------------------------------------------
     if tables:
         pl = tables.get("profit-loss", pd.DataFrame())
         bs = tables.get("balance-sheet", pd.DataFrame())
@@ -117,10 +134,10 @@ def compute_all_ratios(
 
         current_assets = other_assets
         current_liab = other_liab
-        working_capital = current_assets - current_liab
-        net_worth = equity_cap + reserves
-        capital_employed = net_worth + borrowings
-        ebit = op_profit - depreciation
+        working_capital = current_assets.subtract(current_liab, fill_value=0.0)
+        net_worth = equity_cap.add(reserves, fill_value=0.0)
+        capital_employed = net_worth.add(borrowings, fill_value=0.0)
+        ebit = op_profit.subtract(depreciation, fill_value=0.0)
         ebitda = op_profit
 
         market_cap = float(top.get("Market Cap") or _safe_div(info.get("marketCap"), 1e7) or 0.0)
@@ -141,11 +158,19 @@ def compute_all_ratios(
         div_yield = float(top.get("Dividend Yield") or round((info.get("dividendYield") or 0) * 100, 2))
         pledge_pct = float(scr.get("promoter_pledge", 0.0))
         export_pct = scr.get("export_pct")
+
+    # ------------------------------------------------------------------------
+    # Branch B: Global Equities (Yahoo Finance Income, Balance Sheet & Cash Flow)
+    # ------------------------------------------------------------------------
     else:
         yf_fin = bundle.get("yf_financials", {})
-        inc = yf_fin.get("income", pd.DataFrame()).iloc[:, ::-1] if yf_fin.get("income") is not None else pd.DataFrame()
-        bal = yf_fin.get("balance", pd.DataFrame()).iloc[:, ::-1] if yf_fin.get("balance") is not None else pd.DataFrame()
-        csh = yf_fin.get("cashflow", pd.DataFrame()).iloc[:, ::-1] if yf_fin.get("cashflow") is not None else pd.DataFrame()
+        inc_raw = yf_fin.get("income")
+        bal_raw = yf_fin.get("balance")
+        csh_raw = yf_fin.get("cashflow")
+
+        inc = inc_raw.iloc[:, ::-1] if isinstance(inc_raw, pd.DataFrame) and not inc_raw.empty else pd.DataFrame()
+        bal = bal_raw.iloc[:, ::-1] if isinstance(bal_raw, pd.DataFrame) and not bal_raw.empty else pd.DataFrame()
+        csh = csh_raw.iloc[:, ::-1] if isinstance(csh_raw, pd.DataFrame) and not csh_raw.empty else pd.DataFrame()
 
         sales = _get_row(inc, ["Total Revenue"])
         expenses = _get_row(inc, ["Operating Expense"])
@@ -154,10 +179,9 @@ def compute_all_ratios(
         depreciation = _get_row(csh, ["Depreciation"])
         net_profit = _get_row(inc, ["Net Income"])
         eps_series = _get_row(inc, ["Diluted EPS", "Basic EPS"])
-        emp_cost = pd.Series(dtype=float)
         ebitda = _get_row(inc, ["EBITDA"])
         ebit = _get_row(inc, ["EBIT", "Operating Income"])
-        opm_series = (op_profit / sales) * 100.0 if not sales.empty else pd.Series(dtype=float)
+        opm_series = ((op_profit / sales) * 100.0).replace([np.inf, -np.inf], np.nan) if not sales.empty else empty_s
 
         equity_cap = _get_row(bal, ["Common Stock", "Capital Stock"])
         reserves = _get_row(bal, ["Retained Earnings"])
@@ -169,9 +193,12 @@ def compute_all_ratios(
         cash_eq = _get_row(bal, ["Cash And Cash Equivalents"])
         inventory = _get_row(bal, ["Inventory"])
         receivables = _get_row(bal, ["Accounts Receivable"])
-        net_worth = _get_row(bal, ["Stockholders Equity"])
-        working_capital = current_assets - current_liab
-        capital_employed = total_assets - current_liab
+        net_worth = _get_row(bal, ["Stockholders Equity", "Total Equity"])
+        if net_worth.empty and (not equity_cap.empty or not reserves.empty):
+            net_worth = equity_cap.add(reserves, fill_value=0.0)
+
+        working_capital = current_assets.subtract(current_liab, fill_value=0.0)
+        capital_employed = total_assets.subtract(current_liab, fill_value=0.0)
 
         cfo = _get_row(csh, ["Operating Cash Flow"])
         cfi = _get_row(csh, ["Investing Cash Flow"])
@@ -179,7 +206,7 @@ def compute_all_ratios(
         net_cf = _get_row(csh, ["Changes In Cash"])
 
         market_cap = float(info.get("marketCap") or 0.0)
-        shares_cr = float(info.get("sharesOutstanding") or 1.0)
+        shares_cr = float(info.get("sharesOutstanding") or (market_cap / cmp if cmp else 1.0) or 1.0)
         bvps = info.get("bookValue") or _safe_div(
             net_worth.dropna().iloc[-1] if not net_worth.dropna().empty else None, shares_cr
         )
@@ -189,7 +216,9 @@ def compute_all_ratios(
         pledge_pct = 0.0
         export_pct = None
 
-    # Latest scalar values
+    # ------------------------------------------------------------------------
+    # 3. LATEST SCALAR EXTRACTION & FREE CASH FLOW SERIES
+    # ------------------------------------------------------------------------
     s_last = float(sales.dropna().iloc[-1]) if not sales.dropna().empty else 0.0
     s_prev = float(sales.dropna().iloc[-2]) if len(sales.dropna()) >= 2 else None
     exp_last = float(expenses.dropna().iloc[-1]) if not expenses.dropna().empty else 0.0
@@ -224,19 +253,26 @@ def compute_all_ratios(
         capex_series = pd.Series(0.0, index=cfo.index)
 
     capex_proxy = float(capex_series.dropna().iloc[-1]) if not capex_series.dropna().empty else 0.0
-    fcf_series = cfo.subtract(capex_series, fill_value=0.0) if not cfo.empty else pd.Series(dtype=float)
+    fcf_series = cfo.subtract(capex_series, fill_value=0.0) if not cfo.empty else empty_s
     fcf_last = float(fcf_series.dropna().iloc[-1]) if not fcf_series.dropna().empty else (cfo_last - capex_proxy)
-    fcf_margin_series = ((fcf_series / sales) * 100.0).replace([np.inf, -np.inf], np.nan) if (not fcf_series.empty and not sales.empty) else pd.Series(dtype=float)
+    fcf_margin_series = (
+        ((fcf_series / sales) * 100.0).replace([np.inf, -np.inf], np.nan)
+        if (not fcf_series.empty and not sales.empty)
+        else empty_s
+    )
 
     nopat_last = ebit_last * 0.75
     invested_cap = nw_last + debt_last - cash_last
 
     # Multi-year return series
-    roe_series = (net_profit / net_worth) * 100.0
-    roce_series = (ebit / capital_employed) * 100.0
-    roic_series = ((ebit * 0.75) / (net_worth + borrowings - cash_eq)) * 100.0
+    roe_series = ((net_profit / net_worth) * 100.0).replace([np.inf, -np.inf], np.nan) if not net_worth.empty else empty_s
+    roce_series = ((ebit / capital_employed) * 100.0).replace([np.inf, -np.inf], np.nan) if not capital_employed.empty else empty_s
+    ic_series = net_worth.add(borrowings, fill_value=0.0).subtract(cash_eq, fill_value=0.0)
+    roic_series = (((ebit * 0.75) / ic_series) * 100.0).replace([np.inf, -np.inf], np.nan) if not ic_series.empty else empty_s
 
-    # Valuation metrics
+    # ------------------------------------------------------------------------
+    # 4. VALUATION, PROFITABILITY, GROWTH, SOLVENCY & QUALITY SCORES
+    # ------------------------------------------------------------------------
     pe = _safe_div(cmp, latest_eps) if latest_eps > 0 else None
     pb = _safe_div(cmp, bvps) if (bvps and bvps > 0) else None
     sales_per_share = _safe_div(s_last, shares_cr)
@@ -342,9 +378,10 @@ def compute_all_ratios(
 
     # Piotroski F-Score (0 to 9)
     f_score = 0
-    if len(net_profit.dropna()) >= 2 and len(total_assets.dropna()) >= 2 and len(cfo.dropna()) >= 2:
-        roa_curr = np_last / ta_last if ta_last else 0
-        roa_prev = float(net_profit.dropna().iloc[-2]) / float(total_assets.dropna().iloc[-2])
+    if len(net_profit.dropna()) >= 2 and len(total_assets.dropna()) >= 2 and len(cfo.dropna()) >= 2 and ta_last > 0:
+        roa_curr = np_last / ta_last
+        prev_ta = float(total_assets.dropna().iloc[-2])
+        roa_prev = float(net_profit.dropna().iloc[-2]) / prev_ta if prev_ta > 0 else 0.0
         if roa_curr > 0:
             f_score += 1
         if cfo_last > 0:
@@ -353,8 +390,8 @@ def compute_all_ratios(
             f_score += 1
         if cfo_last > np_last:
             f_score += 1
-        if len(borrowings.dropna()) >= 2 and (debt_last / ta_last) < (
-            float(borrowings.dropna().iloc[-2]) / float(total_assets.dropna().iloc[-2])
+        if len(borrowings.dropna()) >= 2 and prev_ta > 0 and (debt_last / ta_last) < (
+            float(borrowings.dropna().iloc[-2]) / prev_ta
         ):
             f_score += 1
         if len(current_assets.dropna()) >= 2 and len(current_liab.dropna()) >= 2:
@@ -365,8 +402,8 @@ def compute_all_ratios(
             f_score += 1
         if len(opm_series.dropna()) >= 2 and float(opm_series.dropna().iloc[-1]) > float(opm_series.dropna().iloc[-2]):
             f_score += 1
-        if len(sales.dropna()) >= 2 and (s_last / ta_last) > (
-            float(sales.dropna().iloc[-2]) / float(total_assets.dropna().iloc[-2])
+        if len(sales.dropna()) >= 2 and prev_ta > 0 and (s_last / ta_last) > (
+            float(sales.dropna().iloc[-2]) / prev_ta
         ):
             f_score += 1
 
@@ -389,7 +426,9 @@ def compute_all_ratios(
     if (opm or 0) > 12.0:
         g_factor += 1
 
-    # Historical annual series aligned for Screener-style multi-metric graphs
+    # ------------------------------------------------------------------------
+    # 5. HISTORICAL ANNUAL CHART SERIES ALIGNMENT (INCLUDING BVPS)
+    # ------------------------------------------------------------------------
     hist_df: pd.DataFrame = bundle.get("price_history", pd.DataFrame())
     year_end_prices = {}
     if not hist_df.empty and "Close" in hist_df.columns:
@@ -408,8 +447,10 @@ def compute_all_ratios(
     de_series = (
         (borrowings / net_worth).replace([np.inf, -np.inf], np.nan)
         if (not borrowings.empty and not net_worth.empty)
-        else pd.Series(dtype=float)
+        else empty_s
     )
+
+    bvps_series = []
     hist_pe, hist_pb, hist_ev_ebitda, hist_mcap_sales = [], [], [], []
 
     for idx_label in ref_years:
@@ -424,9 +465,10 @@ def compute_all_ratios(
         d_v = float(borrowings.get(idx_label)) if (idx_label in borrowings and pd.notna(borrowings.get(idx_label))) else 0.0
         c_v = float(cash_eq.get(idx_label)) if (idx_label in cash_eq and pd.notna(cash_eq.get(idx_label))) else 0.0
 
-        bvps_v = (nw_v / shares_cr) if (nw_v and shares_cr) else None
+        bvps_v = (nw_v / shares_cr) if (nw_v is not None and shares_cr and shares_cr > 0) else None
         mcap_v = (p_yr * shares_cr) if (p_yr and shares_cr) else None
 
+        bvps_series.append(round(bvps_v, 2) if bvps_v is not None else None)
         hist_pe.append(round(p_yr / eps_v, 2) if (p_yr and eps_v and eps_v > 0) else None)
         hist_pb.append(round(p_yr / bvps_v, 2) if (p_yr and bvps_v and bvps_v > 0) else None)
         hist_mcap_sales.append(round(mcap_v / s_v, 2) if (mcap_v and s_v and s_v > 0) else None)
@@ -598,6 +640,7 @@ def compute_all_ratios(
             "opm": _align_series(opm_series),
             "eps": _align_series(eps_series),
             "cfo": _align_series(cfo),
+            "bvps": bvps_series,
             "capex": _align_series(capex_series),
             "fcf": _align_series(fcf_series),
             "fcf_margin": _align_series(fcf_margin_series),
