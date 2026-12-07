@@ -1002,8 +1002,15 @@ function sliceByTimeframe(dates, arraysObj, tf) {
   }
   const endDate = new Date(dates[dates.length - 1]);
   const startDate = new Date(endDate);
-  const map = { "1M": 1, "6M": 6, "1Y": 12, "3Y": 36, "5Y": 60, "10Y": 120 };
-  startDate.setMonth(startDate.getMonth() - (map[tf] || 120));
+
+  if (tf === "1M") {
+    startDate.setMonth(startDate.getMonth() - 1);
+  } else if (tf === "6M") {
+    startDate.setMonth(startDate.getMonth() - 6);
+  } else if (tf.endsWith("Y")) {
+    const yrs = parseInt(tf.replace("Y", ""), 10) || 10;
+    startDate.setMonth(startDate.getMonth() - yrs * 12);
+  }
 
   let startIdx = dates.findIndex((d) => new Date(d) >= startDate);
   if (startIdx < 0) startIdx = 0;
@@ -1014,7 +1021,6 @@ function sliceByTimeframe(dates, arraysObj, tf) {
   }
   return sliced;
 }
-
 function computeRangeMetrics(startDateStr, endDateStr, startVal, endVal) {
   if (!startVal || !endVal || startVal <= 0) return null;
   const totalPct = ((endVal - startVal) / startVal) * 100.0;
@@ -1142,8 +1148,15 @@ function renderMainScreenerChart() {
     ];
   } else {
     const yrs = hs.years || [];
-    const tfYearsMap = { "1M": 2, "6M": 2, "1Y": 2, "3Y": 3, "5Y": 5, "10Y": 10, "MAX": yrs.length };
-    const takeN = Math.min(tfYearsMap[activeTimeframe] || yrs.length, yrs.length);
+    let takeN = yrs.length;
+    if (activeTimeframe !== "MAX") {
+      if (activeTimeframe === "1M" || activeTimeframe === "6M") {
+        takeN = 2;
+      } else if (activeTimeframe.endsWith("Y")) {
+        takeN = parseInt(activeTimeframe.replace("Y", ""), 10) || yrs.length;
+      }
+    }
+    takeN = Math.min(takeN, yrs.length);
     const startIdx = Math.max(yrs.length - takeN, 0);
     labels = yrs.slice(startIdx);
     const sliceArr = (arr) => (Array.isArray(arr) ? arr.slice(startIdx) : []);
@@ -1289,10 +1302,28 @@ document.querySelectorAll(".tf-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".tf-btn").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
+    if ($("customTfYearsInput")) $("customTfYearsInput").value = "";
     activeTimeframe = btn.dataset.tf;
     renderMainScreenerChart();
     sendTelemetry("CHART_TIMEFRAME_CHANGED", { timeframe: activeTimeframe, mode: activeChartMode });
   });
+});
+
+function applyCustomTimeframeYears() {
+  const raw = parseInt($("customTfYearsInput")?.value, 10);
+  if (!raw || raw < 1) return;
+  document.querySelectorAll(".tf-btn").forEach((b) => b.classList.remove("active"));
+  activeTimeframe = `${raw}Y`;
+  renderMainScreenerChart();
+  sendTelemetry("CHART_TIMEFRAME_CHANGED", { timeframe: activeTimeframe, mode: activeChartMode });
+}
+
+$("customTfYearsInput")?.addEventListener("change", applyCustomTimeframeYears);
+$("customTfYearsInput")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    applyCustomTimeframeYears();
+  }
 });
 
 document.querySelectorAll(".chart-mode-btn").forEach((btn) => {

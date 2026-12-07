@@ -612,8 +612,14 @@ Return on Capital Employed - ROCE (%) &gt; 18%</pre>
               <button type="button" class="btn tf-btn" data-tf="1Y">1Yr</button>
               <button type="button" class="btn tf-btn" data-tf="3Y">3Yr</button>
               <button type="button" class="btn tf-btn" data-tf="5Y">5Yr</button>
+              <button type="button" class="btn tf-btn" data-tf="7Y">7Yr</button>
               <button type="button" class="btn tf-btn" data-tf="10Y">10Yr</button>
               <button type="button" class="btn tf-btn active" data-tf="MAX">Max</button>
+            </div>
+            <div class="input-group input-group-sm" style="width: 112px;" title="Enter custom years (e.g., 2, 4, 7, 12) and press Enter">
+              <input type="number" id="customTfYearsInput" min="1" max="50" step="1"
+                     class="form-control form-control-themed text-center" placeholder="Custom" />
+              <span class="input-group-text form-control-themed text-muted-custom">Yr</span>
             </div>
             <button type="button" class="btn btn-sm btn-outline-success fw-semibold" id="returnToggleBtn">Return</button>
             <span id="periodReturnReadout" class="badge bg-dark border border-secondary fs-6 d-none"></span>
