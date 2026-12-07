@@ -179,6 +179,33 @@
       text-decoration: underline;
       color: var(--accent) !important;
     }
+    .query-autocomplete-menu {
+      position: absolute;
+      z-index: 1080;
+      min-width: 270px;
+      max-width: 380px;
+      max-height: 260px;
+      overflow-y: auto;
+      background-color: #1c2230;
+      border: 1px solid #374151;
+      border-radius: 6px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+      padding: 4px 0;
+    }
+    .query-autocomplete-item {
+      padding: 7px 14px;
+      font-size: 0.92rem;
+      color: #f3f4f6;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .query-autocomplete-item.active {
+      background-color: #4f46e5;
+      color: #ffffff;
+      font-weight: 500;
+    }
     [data-theme="white"] .sortable-th {
       color: #2563eb !important;
     }
@@ -363,20 +390,14 @@
 
         <!-- Query Textarea + Custom Query Example Side Panel -->
         <div class="row g-3">
-          <div class="col-lg-7">
+       <div class="col-lg-7">
             <label class="form-label small fw-semibold mb-1">Query</label>
-            <textarea id="screenerQueryInput" rows="5" class="form-control form-control-themed font-monospace"
-                      placeholder="Market Capitalization > 500 AND&#10;Price-to-Earnings (P/E) < 25 AND&#10;Return on Capital Employed - ROCE (%) > 15%"></textarea>
-
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
-              <div class="d-flex gap-2">
-                <button type="button" class="btn btn-accent fw-semibold px-4" id="runScreenerQueryBtn">▶ RUN THIS QUERY</button>
-                <button type="button" class="btn btn-outline-secondary" id="clearScreenerQueryBtn">Clear</button>
-              </div>
-              <button type="button" class="btn btn-outline-info btn-sm" id="openScreenerRatiosHelperBtn">🧪 SHOW ALL RATIOS</button>
+            <div class="position-relative" id="screenerQueryWrapper">
+              <textarea id="screenerQueryInput" rows="5" class="form-control form-control-themed font-monospace"
+                        autocomplete="off" spellcheck="false"
+                        placeholder="Market Capitalization > 500 AND&#10;Price-to-Earnings (P/E) < 25 AND&#10;Return on Capital Employed - ROCE (%) > 15%"></textarea>
+              <div id="queryAutocompleteMenu" class="query-autocomplete-menu d-none"></div>
             </div>
-          </div>
-
           <div class="col-lg-5">
             <div class="p-3 rounded h-100" style="background: rgba(30, 58, 138, 0.25); border: 1px solid rgba(96, 165, 250, 0.35);">
               <h6 class="fw-bold mb-2">Custom query example</h6>

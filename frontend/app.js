@@ -278,9 +278,216 @@ $("clearScreenerQueryBtn")?.addEventListener("click", () => {
 
 $("runScreenerQueryBtn")?.addEventListener("click", executeScreenerQuery);
 
+// ============================================================================
+// SCREENER.IN-STYLE FLOATING CARET AUTOCOMPLETE FOR QUERY TEXTAREA
+// ============================================================================
+
+const ALL_AUTOCOMPLETE_METRICS = Array.from(
+  new Set([
+    "Market Capitalization",
+    "Current Price",
+    "Price-to-Earnings (P/E)",
+    "Price-to-Book (P/B)",
+    "Book Value Per Share (BVPS)",
+    "Graham P/B × P/E Multiplier",
+    "PEG Ratio",
+    "PEGY Ratio",
+    "Return on Equity - ROE (%)",
+    "ROE 3-Year Avg (%)",
+    "ROE 5-Year Avg (%)",
+    "Return on Capital Employed - ROCE (%)",
+    "ROCE 3-Year Avg (%)",
+    "ROCE 5-Year Avg (%)",
+    "Return on Invested Capital - ROIC (%)",
+    "ROIC 3-Year Avg (%)",
+    "ROIC 5-Year Avg (%)",
+    "Cash Return on Invested Capital - CROIC (%)",
+    "Return on Assets - ROA (%)",
+    "Operating Profit Margin - OPM (%)",
+    "Net Profit Margin - NPM (%)",
+    "Debt-to-Equity (D/E)",
+    "Interest Coverage Ratio",
+    "Current Ratio",
+    "EV / EBITDA",
+    "Free Cash Flow Yield (%)",
+    "Price to Free Cash Flow (P/FCF)",
+    "FCF to Net Profit (%)",
+    "Graham Number",
+    "Graham Intrinsic Value",
+    "Piotroski F-Score (0-9)",
+    "Altman Z-Score",
+    "Mohanram G-Factor (0-8)",
+    "Graham Score",
+    "Buffett Score",
+    "Lynch Score",
+    "Sector Fit Score",
+    "Sales 5-Year CAGR (%)",
+    "Net Profit 5-Year CAGR (%)",
+    "EPS 5-Year CAGR (%)",
+    "Dividend Yield (%)",
+    "Promoter Holding (%)",
+    "Pledged Percentage (%)",
+    ...(typeof RATIOS_GUIDE !== "undefined" ? Object.keys(RATIOS_GUIDE) : []),
+  ])
+);
+
+(function initScreenerQueryAutocomplete() {
+  const ta = $("screenerQueryInput");
+  const menu = $("queryAutocompleteMenu");
+  if (!ta || !menu) return;
+
+  let matches = [];
+  let activeIdx = 0;
+  let tokenStartPos = 0;
+
+  function getCaretCoordinates(element, position) {
+    const div = document.createElement("div");
+    const style = window.getComputedStyle(element);
+    [
+      "boxSizing", "width", "height", "overflowX", "overflowY",
+      "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth",
+      "paddingTop", "paddingRight", "paddingBottom", "paddingLeft",
+      "fontStyle", "fontVariant", "fontWeight", "fontStretch",
+      "fontSize", "fontSizeAdjust", "lineHeight", "fontFamily",
+      "textAlign", "textTransform", "textIndent", "textDecoration",
+      "letterSpacing", "wordSpacing", "tabSize"
+    ].forEach((prop) => {
+      div.style[prop] = style[prop];
+    });
+    div.style.position = "absolute";
+    div.style.visibility = "hidden";
+    div.style.whiteSpace = "pre-wrap";
+    div.style.wordWrap = "break-word";
+    div.textContent = element.value.substring(0, position);
+
+    const span = document.createElement("span");
+    span.textContent = element.value.substring(position) || ".";
+    div.appendChild(span);
+    document.body.appendChild(div);
+
+    const coords = {
+      top: span.offsetTop - element.scrollTop + parseInt(style.lineHeight || 22, 10) + 4,
+      left: Math.min(span.offsetLeft - element.scrollLeft, element.clientWidth - 280),
+    };
+    document.body.removeChild(div);
+    return coords;
+  }
+
+  function getCurrentTokenInfo() {
+    const cursor = ta.selectionStart;
+    const beforeCursor = ta.value.slice(0, cursor);
+    // Split on newlines, AND, or OR to isolate the active ratio phrase being typed
+    const boundaryMatch = beforeCursor.match(/(?:^|\n|\bAND\b|\bOR\b)\s*([^\n><=!]*)$/i);
+    if (!boundaryMatch) return null;
+
+    const rawToken = boundaryMatch[1];
+    const trimmed = rawToken.trimStart();
+    if (trimmed.length < 2) return null;
+
+    const startIdx = cursor - trimmed.length;
+    return { token: trimmed.toLowerCase(), startIdx, endIdx: cursor };
+  }
+
+  function hideMenu() {
+    menu.classList.add("d-none");
+    matches = [];
+    activeIdx = 0;
+  }
+
+  function applySelection(metricName) {
+    const cursor = ta.selectionStart;
+    const before = ta.value.slice(0, tokenStartPos);
+    const after = ta.value.slice(cursor);
+    const insertion = `${metricName} `;
+    ta.value = before + insertion + after;
+    const newPos = before.length + insertion.length;
+    ta.focus();
+    ta.setSelectionRange(newPos, newPos);
+    hideMenu();
+  }
+
+  function renderMenu() {
+    if (matches.length === 0) {
+      hideMenu();
+      return;
+    }
+    menu.innerHTML = matches
+      .map(
+        (m, idx) =>
+          `<div class="query-autocomplete-item ${idx === activeIdx ? "active" : ""}" data-idx="${idx}">${m}</div>`
+      )
+      .join("");
+
+    menu.querySelectorAll(".query-autocomplete-item").forEach((el) => {
+      el.addEventListener("mouseenter", () => {
+        activeIdx = parseInt(el.dataset.idx, 10);
+        menu.querySelectorAll(".query-autocomplete-item").forEach((item, i) => {
+          item.classList.toggle("active", i === activeIdx);
+        });
+      });
+      el.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        applySelection(matches[parseInt(el.dataset.idx, 10)]);
+      });
+    });
+
+    const coords = getCaretCoordinates(ta, tokenStartPos);
+    menu.style.top = `${Math.max(28, coords.top)}px`;
+    menu.style.left = `${Math.max(0, coords.left)}px`;
+    menu.classList.remove("d-none");
+
+    const activeEl = menu.children[activeIdx];
+    if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+  }
+
+  ta.addEventListener("input", () => {
+    const info = getCurrentTokenInfo();
+    if (!info) {
+      hideMenu();
+      return;
+    }
+    tokenStartPos = info.startIdx;
+    const q = info.token;
+    const pool = lastScreenerData?.available_columns
+      ? Array.from(new Set([...lastScreenerData.available_columns, ...ALL_AUTOCOMPLETE_METRICS]))
+      : ALL_AUTOCOMPLETE_METRICS;
+
+    // Prioritize prefix matches first (e.g., "mar" -> "Market Capitalization"), then substring matches ("boo" -> "Price-to-Book (P/B)")
+    const starts = pool.filter((m) => m.toLowerCase().startsWith(q));
+    const contains = pool.filter((m) => !m.toLowerCase().startsWith(q) && m.toLowerCase().includes(q));
+    matches = [...starts, ...contains].slice(0, 10);
+    activeIdx = 0;
+    renderMenu();
+  });
+
+  ta.addEventListener("keydown", (e) => {
+    if (menu.classList.contains("d-none") || matches.length === 0) return;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      activeIdx = (activeIdx + 1) % matches.length;
+      renderMenu();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      activeIdx = (activeIdx - 1 + matches.length) % matches.length;
+      renderMenu();
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      applySelection(matches[activeIdx]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      hideMenu();
+    }
+  });
+
+  ta.addEventListener("blur", () => {
+    setTimeout(hideMenu, 150);
+  });
+})();
+
 async function executeScreenerQuery() {
-  const sectorVal = $("screenerSectorSelect").value;
-  const queryText = $("screenerQueryInput").value.trim();
+  const sectorVal = $("screenerSectorSelect").value.toLowerCase();
+  const queryText = $("screenerQueryInput").value.trim().toLowerCase();
   let customTickers = [];
 
   if (sectorVal === "watchlist") {
