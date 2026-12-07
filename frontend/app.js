@@ -2,28 +2,44 @@
  * ============================================================================
  * QuantValue Frontend Controller (frontend/app.js)
  * ============================================================================
- * Manages SPA routing & URL state persistence, theme switching, company search,
- * Screener.in-style custom query engine with 10 editable sortable columns,
- * head-to-head equity comparison, Chart.js multi-metric visualizations with
- * mouse hover crosshairs & drag-to-measure CAGR, sector playbooks, guru
- * scorecards, 78-ratio filtering, interactive Ratio Guide modal, 3-color
- * watchlist, direct PDF export, and Service Worker offline support.
+ * Single-Page Application (SPA) controller responsible for:
+ *   1. Safe storage & HTML escaping utilities (edge-case protection).
+ *   2. View routing & browser history persistence (?ticker=, ?compare=, ?view=).
+ *   3. Appearance theme switching (Cosmic Purple, Pure Black, Clean White).
+ *   4. Debounced company autocomplete & smart NSE/BSE/Global ticker resolution.
+ *   5. Screener.in-style Custom Query Builder:
+ *        - Floating cursor-positioned ratio autocomplete (keyboard + mouse).
+ *        - Inline Ratio Gallery (+, -, /, *, >, <, AND, OR operators + live preview).
+ *        - Dynamic ratio count badge ("SHOW ALL RATIOS (N)").
+ *        - Customizable 10-column table with ascending/descending sorting.
+ *   6. Head-to-head 2-to-3 stock comparison (overlay chart + winner matrix).
+ *   7. Interactive multi-metric Chart.js visualizations with crosshair & drag-CAGR.
+ *   8. Sector playbooks, Guru scorecards, 78+ ratio grid, and Ratio Guide modal.
+ *   9. 3-Color Valuation Watchlist (Undervalued / Fair / Overvalued).
+ *  10. Direct one-click PDF report generation (Dashboard, Comparison, Screener).
+ *  11. Service Worker registration & offline detection.
  */
+
+// ============================================================================
+// 1. GLOBAL APPLICATION STATE & DOM SELECTOR HELPER
+// ============================================================================
+
+const $ = (id) => document.getElementById(id);
 
 let currentTicker = null;
 let activeCategory = "all";
 let lastData = null;
 let lastCompareData = null;
 let lastScreenerData = null;
-let charts = {};
+const charts = {};
 
-// Screener chart display state
+// Chart timeframe & display mode state
 let activeTimeframe = "MAX";
 let activeChartMode = "price";
 let showReturnBanner = false;
 let activeCompareChartMode = "indexed_price";
 
-// Custom Query Screener table state (10 editable columns + sort state)
+// Default 10 columns displayed in the Custom Query Screener results table
 const DEFAULT_SCREENER_COLUMNS = [
   "Current Price",
   "Price-to-Earnings (P/E)",
@@ -37,18 +53,55 @@ const DEFAULT_SCREENER_COLUMNS = [
   "Graham Score",
 ];
 
-let activeScreenerColumns = JSON.parse(
-  localStorage.getItem("qv_screener_cols_v1") || JSON.stringify(DEFAULT_SCREENER_COLUMNS)
-);
+// ============================================================================
+// 2. SAFE STORAGE, ESCAPING & TELEMETRY UTILITIES
+// ============================================================================
+
+/**
+ * Safely reads and parses JSON from localStorage without throwing if storage
+ * is corrupted, full, or blocked by browser privacy settings.
+ */
+function readLocalJson(key, fallbackValue) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallbackValue;
+  } catch (_) {
+    return fallbackValue;
+  }
+}
+
+/**
+ * Safely serializes and writes JSON to localStorage.
+ */
+function writeLocalJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (_) {}
+}
+
+/**
+ * Escapes HTML special characters so dynamic company names or ratio titles
+ * never break DOM attributes or cause XSS issues.
+ */
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+let activeScreenerColumns = readLocalJson("qv_screener_cols_v1", [...DEFAULT_SCREENER_COLUMNS]);
+if (!Array.isArray(activeScreenerColumns) || activeScreenerColumns.length === 0) {
+  activeScreenerColumns = [...DEFAULT_SCREENER_COLUMNS];
+}
 let screenerSortCol = "Return on Capital Employed - ROCE (%)";
 let screenerSortDir = "desc";
 
-const $ = (id) => document.getElementById(id);
-
-// ============================================================================
-// 1. FRONTEND ANALYTICS TELEMETRY
-// ============================================================================
-
+/**
+ * Sends non-blocking frontend telemetry events to the backend analytics logger.
+ */
 function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
   fetch("/api/log", {
     method: "POST",
@@ -58,17 +111,21 @@ function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
 }
 
 // ============================================================================
-// 2. VIEW NAVIGATION & URL STATE PERSISTENCE
+// 3. SPA VIEW NAVIGATION & URL STATE PERSISTENCE
 // ============================================================================
 
+/**
+ * Switches between the 5 primary SPA views (home, screener, compare, watchlist,
+ * dashboard) and updates the browser URL history entry when requested.
+ */
 function showView(viewName, updateUrl = true) {
-  $("homeView").classList.toggle("d-none", viewName !== "home");
-  $("screenerView").classList.toggle("d-none", viewName !== "screener");
-  $("compareView").classList.toggle("d-none", viewName !== "compare");
-  $("watchlistView").classList.toggle("d-none", viewName !== "watchlist");
-  $("dashboard").classList.toggle("d-none", viewName !== "dashboard");
-  $("navSearchWrapper").classList.toggle("d-none", viewName === "home");
-  $("errorBox").classList.add("d-none");
+  $("homeView")?.classList.toggle("d-none", viewName !== "home");
+  $("screenerView")?.classList.toggle("d-none", viewName !== "screener");
+  $("compareView")?.classList.toggle("d-none", viewName !== "compare");
+  $("watchlistView")?.classList.toggle("d-none", viewName !== "watchlist");
+  $("dashboard")?.classList.toggle("d-none", viewName !== "dashboard");
+  $("navSearchWrapper")?.classList.toggle("d-none", viewName === "home");
+  $("errorBox")?.classList.add("d-none");
 
   if (viewName === "home") {
     currentTicker = null;
@@ -77,26 +134,21 @@ function showView(viewName, updateUrl = true) {
     if (updateUrl) {
       window.history.pushState({ view: "home" }, "", window.location.pathname);
     }
-  }
-
-  if (viewName === "screener") {
+  } else if (viewName === "screener") {
     currentTicker = null;
     document.title = "Custom Query Screener — QuantValue";
     renderSavedQueriesStrip();
+    updateShowAllRatiosCount();
     if (updateUrl) {
       window.history.pushState({ view: "screener" }, "", `${window.location.pathname}?view=screener`);
     }
-  }
-
-  if (viewName === "compare") {
+  } else if (viewName === "compare") {
     currentTicker = null;
     document.title = "Compare Stocks Head-to-Head — QuantValue";
     if (updateUrl) {
       window.history.pushState({ view: "compare" }, "", `${window.location.pathname}?view=compare`);
     }
-  }
-
-  if (viewName === "watchlist") {
+  } else if (viewName === "watchlist") {
     currentTicker = null;
     document.title = "My Watchlist — QuantValue";
     renderFullWatchlistPage();
@@ -108,27 +160,38 @@ function showView(viewName, updateUrl = true) {
   sendTelemetry("VIEW_NAVIGATION", { view: viewName });
 }
 
-$("brandHomeLink").addEventListener("click", (e) => {
+$("brandHomeLink")?.addEventListener("click", (e) => {
   e.preventDefault();
   showView("home");
 });
-$("navHomeBtn").addEventListener("click", () => showView("home"));
-$("navScreenerBtn").addEventListener("click", () => showView("screener"));
+$("navHomeBtn")?.addEventListener("click", () => showView("home"));
+$("navScreenerBtn")?.addEventListener("click", () => showView("screener"));
 $("openScreenerFromHomeBtn")?.addEventListener("click", () => showView("screener"));
-$("navCompareBtn").addEventListener("click", () => showView("compare"));
-$("navWatchlistBtn").addEventListener("click", () => showView("watchlist"));
-$("openWatchlistFromHomeBtn").addEventListener("click", () => showView("watchlist"));
+$("navCompareBtn")?.addEventListener("click", () => showView("compare"));
+$("navWatchlistBtn")?.addEventListener("click", () => showView("watchlist"));
+$("openWatchlistFromHomeBtn")?.addEventListener("click", () => showView("watchlist"));
 
 // ============================================================================
-// 3. APPEARANCE THEME ENGINE (Cosmic Purple | Pure Black | Clean White)
+// 4. APPEARANCE THEME ENGINE (Cosmic Purple | Pure Black | Clean White)
 // ============================================================================
 
+/**
+ * Applies the selected CSS variable theme and re-renders active charts so
+ * axis tick colors stay legible in both dark and daylight modes.
+ */
 function applyTheme(themeName) {
-  document.documentElement.setAttribute("data-theme", themeName);
-  localStorage.setItem("qv_theme", themeName);
+  const validThemes = ["purple", "black", "white"];
+  const safeTheme = validThemes.includes(themeName) ? themeName : "purple";
+  document.documentElement.setAttribute("data-theme", safeTheme);
+  try {
+    localStorage.setItem("qv_theme", safeTheme);
+  } catch (_) {}
+
   if (lastData) {
     renderMainScreenerChart();
-    renderProjectionChart(lastData.meta.currency, lastData.forecast);
+    if (lastData.forecast?.projections) {
+      renderProjectionChart(lastData.meta.currency, lastData.forecast);
+    }
   }
   if (lastCompareData) {
     renderCompareOverlayChart();
@@ -144,10 +207,15 @@ document.querySelectorAll(".theme-option").forEach((btn) => {
 });
 
 // ============================================================================
-// 4. DEBOUNCED COMPANY AUTOCOMPLETE & SMART TICKER RESOLUTION
+// 5. DEBOUNCED COMPANY AUTOCOMPLETE & SMART TICKER RESOLUTION
 // ============================================================================
 
+/**
+ * Binds debounced search autocomplete (300ms) and Enter/Button submission to a
+ * search input + dropdown pair.
+ */
 function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
+  if (!inputEl || !dropdownEl) return;
   let timer = null;
 
   inputEl.addEventListener("input", () => {
@@ -161,6 +229,7 @@ function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
     timer = setTimeout(async () => {
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+        if (!res.ok) return;
         const data = await res.json();
         dropdownEl.innerHTML = "";
 
@@ -173,7 +242,7 @@ function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "list-group-item list-group-item-action bg-dark text-light border-secondary d-flex justify-content-between";
-          btn.innerHTML = `<span><strong>${item.name}</strong> <small class="text-secondary">(${item.symbol})</small></span><span class="badge bg-secondary">${item.exchange}</span>`;
+          btn.innerHTML = `<span><strong>${escapeHtml(item.name)}</strong> <small class="text-secondary">(${escapeHtml(item.symbol)})</small></span><span class="badge bg-secondary">${escapeHtml(item.exchange)}</span>`;
           btn.onclick = () => {
             dropdownEl.classList.add("d-none");
             if (onSelectCallback) {
@@ -191,6 +260,13 @@ function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
     }, 300);
   });
 
+  // Hide dropdown when clicking outside
+  document.addEventListener("click", (e) => {
+    if (!inputEl.contains(e.target) && !dropdownEl.contains(e.target)) {
+      dropdownEl.classList.add("d-none");
+    }
+  });
+
   if (!btnEl) return;
 
   async function executeSearch() {
@@ -199,11 +275,13 @@ function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
     inputEl.value = "";
     dropdownEl.classList.add("d-none");
 
+    // If user typed an explicit symbol (e.g., AAPL, NVDA, ITC.NS), load directly
     if (val.includes(".") || (val === val.toUpperCase() && !val.includes(" "))) {
       loadStock(val.includes(".") ? val.toUpperCase() : `${val.toUpperCase()}.NS`);
       return;
     }
 
+    // Otherwise resolve company name via search endpoint first
     try {
       const res = await fetch(`/api/search?q=${encodeURIComponent(val)}`);
       const data = await res.json();
@@ -238,7 +316,7 @@ document.querySelectorAll(".quick-stock-btn").forEach((btn) => {
 
 document.querySelectorAll(".quick-compare-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const list = btn.dataset.tickers.split(",").map((s) => s.trim()).filter(Boolean);
+    const list = (btn.dataset.tickers || "").split(",").map((s) => s.trim()).filter(Boolean);
     loadComparison(list);
   });
 });
@@ -254,32 +332,7 @@ $("compareThisStockBtn")?.addEventListener("click", () => {
 });
 
 // ============================================================================
-// 5. CUSTOM QUERY SCREENER (Sector Filter + 10 Sortable Columns + Saved Queries)
-// ============================================================================
-
-$("screenerSectorSelect")?.addEventListener("change", (e) => {
-  $("screenerCustomTickersBox").classList.toggle("d-none", e.target.value !== "custom");
-});
-
-document.querySelectorAll(".preset-screen-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    $("screenerSectorSelect").value = btn.dataset.sector || "all";
-    $("screenerCustomTickersBox").classList.add("d-none");
-    $("screenerQueryInput").value = btn.dataset.query || "";
-    executeScreenerQuery();
-  });
-});
-
-$("clearScreenerQueryBtn")?.addEventListener("click", () => {
-  $("screenerQueryInput").value = "";
-  $("screenerResultsCard").classList.add("d-none");
-  $("errorBox").classList.add("d-none");
-});
-
-$("runScreenerQueryBtn")?.addEventListener("click", executeScreenerQuery);
-
-// ============================================================================
-// SCREENER.IN-STYLE FLOATING CARET AUTOCOMPLETE FOR QUERY TEXTAREA
+// 6. CUSTOM QUERY SCREENER (Autocomplete, Ratio Gallery, Sector & 10 Columns)
 // ============================================================================
 
 const ALL_AUTOCOMPLETE_METRICS = Array.from(
@@ -314,6 +367,7 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
     "FCF to Net Profit (%)",
     "Graham Number",
     "Graham Intrinsic Value",
+    "Net Current Asset Value Per Share (NCAVPS)",
     "Piotroski F-Score (0-9)",
     "Altman Z-Score",
     "Mohanram G-Factor (0-8)",
@@ -331,6 +385,65 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
   ])
 );
 
+/**
+ * Updates the "SHOW ALL RATIOS (N)" button label dynamically based on the exact
+ * number of available ratios in the screener engine.
+ */
+function updateShowAllRatiosCount() {
+  const btn = $("openScreenerRatiosHelperBtn");
+  if (!btn) return;
+  const totalCount = lastScreenerData?.total_ratios_count || ALL_AUTOCOMPLETE_METRICS.length;
+  const isGalleryOpen = !$("inlineRatioGallery")?.classList.contains("d-none");
+  btn.textContent = isGalleryOpen
+    ? "✕ CLOSE GALLERY"
+    : `🧪 SHOW ALL RATIOS (${totalCount})`;
+}
+
+/**
+ * Inserts a ratio name or operator (+, -, /, *, >, <, AND, OR) cleanly at the
+ * user's current cursor position inside #screenerQueryInput.
+ */
+function insertTextAtQueryCursor(snippet, addTrailingSpace = true) {
+  const ta = $("screenerQueryInput");
+  if (!ta) return;
+  const start = ta.selectionStart ?? ta.value.length;
+  const end = ta.selectionEnd ?? ta.value.length;
+  const before = ta.value.slice(0, start);
+  const after = ta.value.slice(end);
+  const needsLeadingSpace = before.length > 0 && !/[\s(\n]$/.test(before);
+  const inserted = `${needsLeadingSpace ? " " : ""}${snippet}${addTrailingSpace ? " " : ""}`;
+  ta.value = before + inserted + after;
+  const nextPos = before.length + inserted.length;
+  ta.focus();
+  ta.setSelectionRange(nextPos, nextPos);
+}
+
+/**
+ * Updates the blue right-hand Query Helper Card (matching Screener.in) to show
+ * the formula, purpose, and benchmark of whichever ratio the user hovers or selects.
+ */
+function updateQuerySideHelperCard(metricName) {
+  const titleEl = $("queryHelperTitle");
+  const descEl = $("queryHelperDesc");
+  const metaEl = $("queryHelperMeta");
+  if (!titleEl || !descEl || !metaEl) return;
+
+  const info = typeof getRatioExplanation === "function" ? getRatioExplanation(metricName) : null;
+  if (info) {
+    titleEl.textContent = metricName;
+    descEl.textContent = `${info.purpose} Formula: ${info.formula}`;
+    metaEl.textContent = `Benchmark: ${info.benchmark}`;
+  } else {
+    titleEl.textContent = metricName;
+    descEl.textContent = "Fundamental screening metric evaluated across all companies in the selected sector.";
+    metaEl.textContent = "Use operators: > , < , >= , <= , = , AND , OR";
+  }
+}
+
+/**
+ * Initializes Screener.in-style cursor-following floating autocomplete on the
+ * Query textarea with ArrowUp/ArrowDown navigation, Enter/Tab selection, and mouse hover.
+ */
 (function initScreenerQueryAutocomplete() {
   const ta = $("screenerQueryInput");
   const menu = $("queryAutocompleteMenu");
@@ -350,7 +463,7 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
       "fontStyle", "fontVariant", "fontWeight", "fontStretch",
       "fontSize", "fontSizeAdjust", "lineHeight", "fontFamily",
       "textAlign", "textTransform", "textIndent", "textDecoration",
-      "letterSpacing", "wordSpacing", "tabSize"
+      "letterSpacing", "wordSpacing", "tabSize",
     ].forEach((prop) => {
       div.style[prop] = style[prop];
     });
@@ -367,7 +480,7 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
 
     const coords = {
       top: span.offsetTop - element.scrollTop + parseInt(style.lineHeight || 22, 10) + 4,
-      left: Math.min(span.offsetLeft - element.scrollLeft, element.clientWidth - 280),
+      left: Math.min(span.offsetLeft - element.scrollLeft, Math.max(0, element.clientWidth - 280)),
     };
     document.body.removeChild(div);
     return coords;
@@ -376,16 +489,16 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
   function getCurrentTokenInfo() {
     const cursor = ta.selectionStart;
     const beforeCursor = ta.value.slice(0, cursor);
-    // Split on newlines, AND, or OR to isolate the active ratio phrase being typed
     const boundaryMatch = beforeCursor.match(/(?:^|\n|\bAND\b|\bOR\b)\s*([^\n><=!]*)$/i);
     if (!boundaryMatch) return null;
 
-    const rawToken = boundaryMatch[1];
-    const trimmed = rawToken.trimStart();
+    const trimmed = boundaryMatch[1].trimStart();
     if (trimmed.length < 2) return null;
 
-    const startIdx = cursor - trimmed.length;
-    return { token: trimmed.toLowerCase(), startIdx, endIdx: cursor };
+    return {
+      token: trimmed.toLowerCase(),
+      startIdx: cursor - trimmed.length,
+    };
   }
 
   function hideMenu() {
@@ -403,6 +516,7 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
     const newPos = before.length + insertion.length;
     ta.focus();
     ta.setSelectionRange(newPos, newPos);
+    updateQuerySideHelperCard(metricName);
     hideMenu();
   }
 
@@ -414,13 +528,14 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
     menu.innerHTML = matches
       .map(
         (m, idx) =>
-          `<div class="query-autocomplete-item ${idx === activeIdx ? "active" : ""}" data-idx="${idx}">${m}</div>`
+          `<div class="query-autocomplete-item ${idx === activeIdx ? "active" : ""}" data-idx="${idx}">${escapeHtml(m)}</div>`
       )
       .join("");
 
     menu.querySelectorAll(".query-autocomplete-item").forEach((el) => {
       el.addEventListener("mouseenter", () => {
         activeIdx = parseInt(el.dataset.idx, 10);
+        updateQuerySideHelperCard(matches[activeIdx]);
         menu.querySelectorAll(".query-autocomplete-item").forEach((item, i) => {
           item.classList.toggle("active", i === activeIdx);
         });
@@ -452,11 +567,11 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
       ? Array.from(new Set([...lastScreenerData.available_columns, ...ALL_AUTOCOMPLETE_METRICS]))
       : ALL_AUTOCOMPLETE_METRICS;
 
-    // Prioritize prefix matches first (e.g., "mar" -> "Market Capitalization"), then substring matches ("boo" -> "Price-to-Book (P/B)")
     const starts = pool.filter((m) => m.toLowerCase().startsWith(q));
     const contains = pool.filter((m) => !m.toLowerCase().startsWith(q) && m.toLowerCase().includes(q));
     matches = [...starts, ...contains].slice(0, 10);
     activeIdx = 0;
+    if (matches[0]) updateQuerySideHelperCard(matches[0]);
     renderMenu();
   });
 
@@ -466,10 +581,12 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
     if (e.key === "ArrowDown") {
       e.preventDefault();
       activeIdx = (activeIdx + 1) % matches.length;
+      updateQuerySideHelperCard(matches[activeIdx]);
       renderMenu();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       activeIdx = (activeIdx - 1 + matches.length) % matches.length;
+      updateQuerySideHelperCard(matches[activeIdx]);
       renderMenu();
     } else if (e.key === "Enter" || e.key === "Tab") {
       e.preventDefault();
@@ -485,9 +602,121 @@ const ALL_AUTOCOMPLETE_METRICS = Array.from(
   });
 })();
 
+/**
+ * Renders the inline Screener.in-style Ratio Gallery chips filtered by active
+ * category tab and search input.
+ */
+let activeGalleryTab = "all";
+
+function renderInlineRatioGallery() {
+  const chipsContainer = $("galleryRatioChips");
+  if (!chipsContainer) return;
+
+  const searchQ = ($("galleryRatioSearchInput")?.value || "").toLowerCase().trim();
+  const catMap = lastScreenerData?.categorized_ratios || {};
+  let pool = [];
+
+  if (activeGalleryTab === "all") {
+    pool = lastScreenerData?.available_columns || ALL_AUTOCOMPLETE_METRICS;
+  } else if (catMap[activeGalleryTab]) {
+    pool = catMap[activeGalleryTab];
+  } else {
+    pool = ALL_AUTOCOMPLETE_METRICS;
+  }
+
+  const filtered = pool.filter((r) => !searchQ || r.toLowerCase().includes(searchQ));
+  if (filtered.length === 0) {
+    chipsContainer.innerHTML = `<span class="small text-muted-custom">No matching ratios found.</span>`;
+    return;
+  }
+
+  chipsContainer.innerHTML = filtered
+    .map(
+      (r) => `
+      <button type="button" class="btn btn-sm btn-outline-secondary gallery-ratio-chip"
+              data-ratio="${escapeHtml(r)}" style="color: var(--text-main); border-color: var(--border-subtle);">
+        ${escapeHtml(r)}
+      </button>`
+    )
+    .join("");
+
+  chipsContainer.querySelectorAll(".gallery-ratio-chip").forEach((chip) => {
+    chip.addEventListener("mouseenter", () => updateQuerySideHelperCard(chip.dataset.ratio));
+    chip.addEventListener("click", () => {
+      updateQuerySideHelperCard(chip.dataset.ratio);
+      insertTextAtQueryCursor(chip.dataset.ratio, true);
+    });
+  });
+}
+
+// Toggle inline Ratio Gallery open/closed
+$("openScreenerRatiosHelperBtn")?.addEventListener("click", () => {
+  const gallery = $("inlineRatioGallery");
+  if (!gallery) return;
+  gallery.classList.toggle("d-none");
+  updateShowAllRatiosCount();
+  if (!gallery.classList.contains("d-none")) {
+    renderInlineRatioGallery();
+  }
+});
+
+// Operator buttons (+, -, /, *, >, <, AND, OR) inside Ratio Gallery
+document.querySelectorAll(".query-op-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const op = btn.dataset.op;
+    if (op === "AND" || op === "OR") {
+      const ta = $("screenerQueryInput");
+      if (ta) {
+        const prefix = ta.value.trim() ? `${ta.value.trim()} ${op}\n` : "";
+        ta.value = prefix;
+        ta.focus();
+      }
+    } else {
+      insertTextAtQueryCursor(op, true);
+    }
+  });
+});
+
+// Category tabs inside Ratio Gallery
+document.querySelectorAll("#galleryCategoryTabs .nav-link").forEach((tabBtn) => {
+  tabBtn.addEventListener("click", () => {
+    document.querySelectorAll("#galleryCategoryTabs .nav-link").forEach((b) => b.classList.remove("active"));
+    tabBtn.classList.add("active");
+    activeGalleryTab = tabBtn.dataset.gcat || "all";
+    renderInlineRatioGallery();
+  });
+});
+
+$("galleryRatioSearchInput")?.addEventListener("input", renderInlineRatioGallery);
+
+// Sector & Preset Query handlers
+$("screenerSectorSelect")?.addEventListener("change", (e) => {
+  $("screenerCustomTickersBox")?.classList.toggle("d-none", e.target.value !== "custom");
+});
+
+document.querySelectorAll(".preset-screen-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $("screenerSectorSelect").value = btn.dataset.sector || "all";
+    $("screenerCustomTickersBox")?.classList.add("d-none");
+    $("screenerQueryInput").value = btn.dataset.query || "";
+    executeScreenerQuery();
+  });
+});
+
+$("clearScreenerQueryBtn")?.addEventListener("click", () => {
+  $("screenerQueryInput").value = "";
+  $("screenerResultsCard")?.classList.add("d-none");
+  $("errorBox")?.classList.add("d-none");
+});
+
+$("runScreenerQueryBtn")?.addEventListener("click", executeScreenerQuery);
+
+/**
+ * Normalizes query & sector to lowercase and posts to /api/screener/run.
+ */
 async function executeScreenerQuery() {
-  const sectorVal = $("screenerSectorSelect").value.toLowerCase();
-  const queryText = $("screenerQueryInput").value.trim().toLowerCase();
+  const sectorVal = ($("screenerSectorSelect")?.value || "all").toLowerCase();
+  const queryText = ($("screenerQueryInput")?.value || "").trim().toLowerCase();
   let customTickers = [];
 
   if (sectorVal === "watchlist") {
@@ -498,8 +727,8 @@ async function executeScreenerQuery() {
       return;
     }
   } else if (sectorVal === "custom") {
-    customTickers = $("screenerCustomTickersInput")
-      .value.split(",")
+    customTickers = ($("screenerCustomTickersInput")?.value || "")
+      .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     if (customTickers.length === 0) {
@@ -528,6 +757,7 @@ async function executeScreenerQuery() {
       throw new Error(err.detail || "Failed to execute query.");
     }
     lastScreenerData = await res.json();
+    updateShowAllRatiosCount();
     renderScreenerResultsTable();
     sendTelemetry("SCREENER_QUERY_EXECUTED", {
       sector: sectorVal,
@@ -542,6 +772,10 @@ async function executeScreenerQuery() {
   }
 }
 
+/**
+ * Renders the matched companies table with 10 editable columns and click-to-sort
+ * ascending/descending headers.
+ */
 function renderScreenerResultsTable() {
   if (!lastScreenerData) return;
   $("screenerResultsCard").classList.remove("d-none");
@@ -550,7 +784,6 @@ function renderScreenerResultsTable() {
   const head = $("screenerResultsHead");
   const body = $("screenerResultsBody");
 
-  // Sort rows by active column & direction
   const rows = [...(lastScreenerData.results || [])];
   if (screenerSortCol) {
     rows.sort((a, b) => {
@@ -578,7 +811,7 @@ function renderScreenerResultsTable() {
       <th class="sortable-th" data-sort-col="__name__">Company${arrow("__name__")}</th>
       <th>Sector</th>
       ${activeScreenerColumns
-        .map((col) => `<th class="sortable-th text-end" data-sort-col="${col}">${col}${arrow(col)}</th>`)
+        .map((col) => `<th class="sortable-th text-end" data-sort-col="${escapeHtml(col)}">${escapeHtml(col)}${arrow(col)}</th>`)
         .join("")}
     </tr>`;
 
@@ -606,7 +839,7 @@ function renderScreenerResultsTable() {
         .map((col) => {
           const val = r.metrics?.[col];
           const disp = val !== null && val !== undefined ? val : "N/A";
-          return `<td class="text-end">${disp}</td>`;
+          return `<td class="text-end">${escapeHtml(disp)}</td>`;
         })
         .join("");
 
@@ -614,66 +847,29 @@ function renderScreenerResultsTable() {
         <tr>
           <td class="text-muted-custom">${idx + 1}.</td>
           <td>
-            <a href="#" class="text-decoration-none fw-semibold" style="color: #60a5fa;"
-               onclick="event.preventDefault(); loadStock('${r.ticker}')">${r.name}</a>
-            <small class="text-muted-custom d-block">${r.ticker}</small>
+            <a href="#" class="text-decoration-none fw-semibold screener-company-link"
+               data-ticker="${escapeHtml(r.ticker)}" style="color: #60a5fa;">${escapeHtml(r.name)}</a>
+            <small class="text-muted-custom d-block">${escapeHtml(r.ticker)}</small>
           </td>
-          <td><span class="badge bg-secondary">${r.sector || "N/A"}</span></td>
+          <td><span class="badge bg-secondary">${escapeHtml(r.sector || "N/A")}</span></td>
           ${cells}
         </tr>`;
     })
     .join("");
-}
 
-// Show All Ratios Helper Modal (Click a ratio to insert into Query textarea)
-$("openScreenerRatiosHelperBtn")?.addEventListener("click", () => {
-  const allCols =
-    lastScreenerData?.available_columns ||
-    (typeof RATIOS_GUIDE !== "undefined" ? Object.keys(RATIOS_GUIDE) : DEFAULT_SCREENER_COLUMNS);
-
-  $("guideModalTitle").textContent = "🧪 Click Any Ratio to Insert Into Your Query";
-  const renderPicker = (q = "") => {
-    const low = q.toLowerCase().trim();
-    const filtered = allCols.filter((c) => !low || c.toLowerCase().includes(low));
-    $("ratioInsertChipsBox").innerHTML = filtered
-      .map(
-        (c) => `
-        <button type="button" class="btn btn-sm btn-outline-info text-start insert-ratio-chip" data-rname="${c}">
-          + ${c}
-        </button>`
-      )
-      .join("");
-
-    $("ratioInsertChipsBox").querySelectorAll(".insert-ratio-chip").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const ta = $("screenerQueryInput");
-        const prefix = ta.value.trim() ? `${ta.value.trim()} AND\n` : "";
-        ta.value = `${prefix}${btn.dataset.rname} > `;
-        ta.focus();
-      });
+  body.querySelectorAll(".screener-company-link").forEach((link) => {
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      loadStock(link.dataset.ticker);
     });
-  };
-
-  $("guideModalBody").innerHTML = `
-    <input type="text" id="helperRatioFilterInput" class="form-control form-control-sm form-control-themed mb-3"
-           placeholder="Search any of the 78+ ratios..." />
-    <div class="d-flex flex-wrap gap-2" id="ratioInsertChipsBox"></div>
-  `;
-  renderPicker("");
-  $("helperRatioFilterInput").addEventListener("input", (e) => renderPicker(e.target.value));
-  new bootstrap.Modal($("ratioGuideModal")).show();
-});
+  });
+}
 
 // Edit 10 Screener Columns Modal
 $("openEditColumnsBtn")?.addEventListener("click", () => {
   const allCols =
     lastScreenerData?.available_columns ||
-    Array.from(
-      new Set([
-        ...DEFAULT_SCREENER_COLUMNS,
-        ...(typeof RATIOS_GUIDE !== "undefined" ? Object.keys(RATIOS_GUIDE) : []),
-      ])
-    );
+    Array.from(new Set([...DEFAULT_SCREENER_COLUMNS, ...ALL_AUTOCOMPLETE_METRICS]));
 
   let tempSelected = [...activeScreenerColumns];
 
@@ -689,9 +885,9 @@ $("openEditColumnsBtn")?.addEventListener("click", () => {
         return `
           <div class="col-md-6">
             <label class="ratio-tile d-flex align-items-center gap-2 small w-100" style="cursor: pointer;">
-              <input type="checkbox" class="form-check-input mt-0 col-pick-cb" value="${col}"
+              <input type="checkbox" class="form-check-input mt-0 col-pick-cb" value="${escapeHtml(col)}"
                      ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} />
-              <span>${col}</span>
+              <span>${escapeHtml(col)}</span>
             </label>
           </div>`;
       })
@@ -723,7 +919,7 @@ $("openEditColumnsBtn")?.addEventListener("click", () => {
   $("applyScreenerColumnsBtn").onclick = () => {
     if (tempSelected.length > 0) {
       activeScreenerColumns = tempSelected;
-      localStorage.setItem("qv_screener_cols_v1", JSON.stringify(activeScreenerColumns));
+      writeLocalJson("qv_screener_cols_v1", activeScreenerColumns);
       renderScreenerResultsTable();
     }
   };
@@ -731,9 +927,10 @@ $("openEditColumnsBtn")?.addEventListener("click", () => {
   new bootstrap.Modal($("editColumnsModal")).show();
 });
 
-// Save & Load Custom Queries in localStorage
+// Saved Custom Queries Management
 function getSavedQueries() {
-  return JSON.parse(localStorage.getItem("qv_saved_queries_v1") || "[]");
+  const list = readLocalJson("qv_saved_queries_v1", []);
+  return Array.isArray(list) ? list : [];
 }
 
 function renderSavedQueriesStrip() {
@@ -750,41 +947,46 @@ function renderSavedQueriesStrip() {
       .map(
         (q, idx) => `
         <span class="badge bg-dark border border-secondary d-inline-flex align-items-center gap-2 py-1 px-2">
-          <a href="#" class="text-info text-decoration-none" onclick="event.preventDefault(); loadSavedScreenerQuery(${idx})">${q.name}</a>
-          <span style="cursor:pointer;" class="text-danger" onclick="deleteSavedScreenerQuery(${idx})">×</span>
+          <a href="#" class="text-info text-decoration-none saved-query-load" data-idx="${idx}">${escapeHtml(q.name)}</a>
+          <span style="cursor:pointer;" class="text-danger saved-query-del" data-idx="${idx}">×</span>
         </span>`
       )
       .join("");
+
+  strip.querySelectorAll(".saved-query-load").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      const item = getSavedQueries()[parseInt(el.dataset.idx, 10)];
+      if (!item) return;
+      $("screenerSectorSelect").value = item.sector || "all";
+      $("screenerQueryInput").value = item.query || "";
+      executeScreenerQuery();
+    });
+  });
+
+  strip.querySelectorAll(".saved-query-del").forEach((el) => {
+    el.addEventListener("click", () => {
+      const updated = getSavedQueries();
+      updated.splice(parseInt(el.dataset.idx, 10), 1);
+      writeLocalJson("qv_saved_queries_v1", updated);
+      renderSavedQueriesStrip();
+    });
+  });
 }
 
-window.loadSavedScreenerQuery = function (idx) {
-  const item = getSavedQueries()[idx];
-  if (!item) return;
-  $("screenerSectorSelect").value = item.sector || "all";
-  $("screenerQueryInput").value = item.query || "";
-  executeScreenerQuery();
-};
-
-window.deleteSavedScreenerQuery = function (idx) {
-  const list = getSavedQueries();
-  list.splice(idx, 1);
-  localStorage.setItem("qv_saved_queries_v1", JSON.stringify(list));
-  renderSavedQueriesStrip();
-};
-
 $("saveScreenerQueryBtn")?.addEventListener("click", () => {
-  const query = $("screenerQueryInput").value.trim();
-  const sector = $("screenerSectorSelect").value;
+  const query = ($("screenerQueryInput")?.value || "").trim();
+  const sector = $("screenerSectorSelect")?.value || "all";
   const name = prompt("Enter a name for this saved screen:", `${sector.toUpperCase()} Screen`);
   if (!name) return;
   const list = getSavedQueries();
   list.push({ name: name.trim(), sector, query });
-  localStorage.setItem("qv_saved_queries_v1", JSON.stringify(list));
+  writeLocalJson("qv_saved_queries_v1", list);
   renderSavedQueriesStrip();
 });
 
 // ============================================================================
-// 6. HEAD-TO-HEAD COMPARISON CONTROLLER & RENDERERS
+// 7. HEAD-TO-HEAD COMPARISON CONTROLLER & RENDERERS
 // ============================================================================
 
 function normalizeTickerInput(raw) {
@@ -793,11 +995,13 @@ function normalizeTickerInput(raw) {
   return val.includes(".") ? val : `${val}.NS`;
 }
 
-$("runCompareBtn").addEventListener("click", () => {
-  const t1 = normalizeTickerInput($("cmpInput1").value);
-  const t2 = normalizeTickerInput($("cmpInput2").value);
-  const t3 = normalizeTickerInput($("cmpInput3").value);
-  const tickers = [t1, t2, t3].filter(Boolean);
+$("runCompareBtn")?.addEventListener("click", () => {
+  const tickers = [
+    normalizeTickerInput($("cmpInput1")?.value),
+    normalizeTickerInput($("cmpInput2")?.value),
+    normalizeTickerInput($("cmpInput3")?.value),
+  ].filter(Boolean);
+
   if (tickers.length < 2) {
     $("errorBox").textContent = "Please enter at least 2 tickers to compare (e.g., HDFCBANK.NS and ICICIBANK.NS).";
     $("errorBox").classList.remove("d-none");
@@ -806,7 +1010,7 @@ $("runCompareBtn").addEventListener("click", () => {
   loadComparison(tickers);
 });
 
-$("clearCompareBtn").addEventListener("click", () => {
+$("clearCompareBtn")?.addEventListener("click", () => {
   $("cmpInput1").value = "";
   $("cmpInput2").value = "";
   $("cmpInput3").value = "";
@@ -816,7 +1020,7 @@ $("clearCompareBtn").addEventListener("click", () => {
 });
 
 async function loadComparison(tickers, updateUrl = true) {
-  const cleanTickers = tickers.map((t) => normalizeTickerInput(t)).filter(Boolean).slice(0, 3);
+  const cleanTickers = Array.from(new Set(tickers.map((t) => normalizeTickerInput(t)).filter(Boolean))).slice(0, 3);
   if (cleanTickers.length < 2) return;
 
   $("cmpInput1").value = cleanTickers[0] || "";
@@ -866,38 +1070,42 @@ function renderComparisonDashboard(items) {
   const colClass = items.length === 3 ? "col-lg-4" : "col-lg-6";
 
   items.forEach((item) => {
-    const m = item.meta;
-    const ai = item.forecast.ai_advisor;
+    const m = item.meta || {};
+    const ai = item.forecast?.ai_advisor || {};
     const sec = item.sector_analysis || {};
-    const g = item.gurus;
+    const g = item.gurus || {};
     cardsRow.innerHTML += `
       <div class="${colClass}">
         <div class="card glass-card h-100 p-3">
           <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
             <div>
-              <h5 class="fw-bold mb-0">${m.name}</h5>
-              <small class="text-muted-custom">${m.ticker} • ${m.sector}</small>
+              <h5 class="fw-bold mb-0">${escapeHtml(m.name)}</h5>
+              <small class="text-muted-custom">${escapeHtml(m.ticker)} • ${escapeHtml(m.sector)}</small>
             </div>
             <div class="text-end">
-              <div class="fs-4 fw-bold text-accent">${m.currency}${m.cmp}</div>
-              <span class="badge bg-${ai.verdict_badge}">${ai.overall_verdict}</span>
+              <div class="fs-4 fw-bold text-accent">${escapeHtml(m.currency)}${m.cmp ?? "N/A"}</div>
+              <span class="badge bg-${ai.verdict_badge || "secondary"}">${escapeHtml(ai.overall_verdict || "N/A")}</span>
             </div>
           </div>
           <div class="small text-muted-custom mb-2">
-            Blended Fair Value: <strong>${m.currency}${ai.blended_fair_value ?? "N/A"}</strong> |
+            Blended Fair Value: <strong>${escapeHtml(m.currency)}${ai.blended_fair_value ?? "N/A"}</strong> |
             MoS: <strong>${ai.margin_of_safety_pct ?? "N/A"}%</strong> |
-            Lynch: <strong>${g.lynch.classification.category}</strong>
+            Lynch: <strong>${escapeHtml(g.lynch?.classification?.category || "N/A")}</strong>
           </div>
           <div class="d-flex flex-wrap gap-1 mb-3">
-            <span class="badge bg-info text-dark">Graham: ${g.graham.score}/100</span>
-            <span class="badge bg-warning text-dark">Buffett: ${g.buffett.score}/100</span>
-            <span class="badge bg-success">Lynch: ${g.lynch.score}/100</span>
+            <span class="badge bg-info text-dark">Graham: ${g.graham?.score ?? "N/A"}/100</span>
+            <span class="badge bg-warning text-dark">Buffett: ${g.buffett?.score ?? "N/A"}/100</span>
+            <span class="badge bg-success">Lynch: ${g.lynch?.score ?? "N/A"}/100</span>
             <span class="badge bg-${sec.verdict_badge || "secondary"}">Sector: ${sec.score ?? "N/A"}/100</span>
           </div>
-          <button class="btn btn-sm btn-outline-secondary w-100 mt-auto" style="color: var(--text-main);"
-                  onclick="loadStock('${m.ticker}')">Open Full Single-Stock Report →</button>
+          <button class="btn btn-sm btn-outline-secondary w-100 mt-auto cmp-open-stock-btn"
+                  data-ticker="${escapeHtml(m.ticker)}" style="color: var(--text-main);">Open Full Single-Stock Report →</button>
         </div>
       </div>`;
+  });
+
+  cardsRow.querySelectorAll(".cmp-open-stock-btn").forEach((btn) => {
+    btn.addEventListener("click", () => loadStock(btn.dataset.ticker));
   });
 
   renderCompareOverlayChart();
@@ -916,15 +1124,14 @@ function renderCompareOverlayChart() {
   let datasets = [];
 
   if (activeCompareChartMode === "indexed_price") {
-    const minLen = Math.min(
-      252,
-      ...lastCompareData.map((it) => (it.forecast.price_chart?.close || []).length)
-    );
-    const refDates = (lastCompareData[0].forecast.price_chart?.dates || []).slice(-minLen);
-    labels = refDates;
+    const lengths = lastCompareData
+      .map((it) => (it.forecast?.price_chart?.close || []).length)
+      .filter((len) => len > 0);
+    const minLen = lengths.length > 0 ? Math.min(252, ...lengths) : 0;
+    labels = (lastCompareData[0].forecast?.price_chart?.dates || []).slice(-minLen);
 
     datasets = lastCompareData.map((it, idx) => {
-      const closes = (it.forecast.price_chart?.close || []).slice(-minLen);
+      const closes = (it.forecast?.price_chart?.close || []).slice(-minLen);
       const base = closes.find((v) => v !== null && v > 0) || 1;
       const norm = closes.map((v) => (v !== null ? +((v / base) * 100).toFixed(2) : null));
       return {
@@ -954,7 +1161,7 @@ function renderCompareOverlayChart() {
         label: it.meta.name,
         data: labels.map((y) => (map[y] !== undefined ? map[y] : null)),
         borderColor: palette[idx % palette.length],
-        backgroundColor: palette[idx % palette.length] + "55",
+        backgroundColor: `${palette[idx % palette.length]}55`,
         borderWidth: 2.2,
         tension: 0.2,
       };
@@ -988,7 +1195,7 @@ document.querySelectorAll(".cmp-chart-btn").forEach((btn) => {
 
 const LOWER_IS_BETTER_KEYWORDS = [
   "p/e", "p/b", "p/s", "peg", "ev / ebitda", "market cap-to-sales",
-  "p/fcf", "p/cf", "p/b × p/e", "debt", "variance", "days", "cycle", "pledge", "capex to cfo"
+  "p/fcf", "p/cf", "p/b × p/e", "debt", "variance", "days", "cycle", "pledge", "capex to cfo",
 ];
 
 function findWinnerIndex(metricLabel, numericVals) {
@@ -1002,7 +1209,7 @@ function findWinnerIndex(metricLabel, numericVals) {
   if (positives.length === 0) return -1;
 
   positives.sort((a, b) => (lowerBetter ? a.v - b.v : b.v - a.v));
-  if (positives[0].v === positives[1].v) return -1;
+  if (positives.length > 1 && positives[0].v === positives[1].v) return -1;
   return positives[0].i;
 }
 
@@ -1014,19 +1221,19 @@ function renderCompareMatrixTable(items) {
   head.innerHTML = `
     <tr class="text-muted-custom">
       <th style="min-width: 240px;">Fundamental / Guru Metric</th>
-      ${items.map((it) => `<th>${it.meta.name} <small class="text-muted-custom">(${it.meta.ticker})</small></th>`).join("")}
+      ${items.map((it) => `<th>${escapeHtml(it.meta.name)} <small class="text-muted-custom">(${escapeHtml(it.meta.ticker)})</small></th>`).join("")}
     </tr>`;
 
   const sections = [
     {
       title: "Guru & Sector Fit Scores (0–100)",
       rows: [
-        { label: "Benjamin Graham Score", vals: items.map((it) => it.gurus.graham.score) },
-        { label: "Warren Buffett Score", vals: items.map((it) => it.gurus.buffett.score) },
-        { label: "Peter Lynch Score", vals: items.map((it) => it.gurus.lynch.score) },
+        { label: "Benjamin Graham Score", vals: items.map((it) => it.gurus?.graham?.score ?? null) },
+        { label: "Warren Buffett Score", vals: items.map((it) => it.gurus?.buffett?.score ?? null) },
+        { label: "Peter Lynch Score", vals: items.map((it) => it.gurus?.lynch?.score ?? null) },
         { label: "Sector Playbook Score", vals: items.map((it) => it.sector_analysis?.score ?? null) },
-        { label: "Blended Fair Value", vals: items.map((it) => it.forecast.ai_advisor.blended_fair_value) },
-        { label: "Margin of Safety (%)", vals: items.map((it) => it.forecast.ai_advisor.margin_of_safety_pct) },
+        { label: "Blended Fair Value", vals: items.map((it) => it.forecast?.ai_advisor?.blended_fair_value ?? null) },
+        { label: "Margin of Safety (%)", vals: items.map((it) => it.forecast?.ai_advisor?.margin_of_safety_pct ?? null) },
       ],
     },
   ];
@@ -1040,12 +1247,12 @@ function renderCompareMatrixTable(items) {
   };
 
   Object.entries(catTitles).forEach(([catKey, catName]) => {
-    const keys = Object.keys(items[0].ratios[catKey] || {});
+    const keys = Object.keys(items[0].ratios?.[catKey] || {});
     sections.push({
       title: catName,
       rows: keys.map((k) => ({
         label: k,
-        vals: items.map((it) => it.ratios[catKey]?.[k] ?? null),
+        vals: items.map((it) => it.ratios?.[catKey]?.[k] ?? null),
       })),
     });
   });
@@ -1055,17 +1262,17 @@ function renderCompareMatrixTable(items) {
     const filteredRows = sec.rows.filter((r) => !filterTxt || r.label.toLowerCase().includes(filterTxt));
     if (filteredRows.length === 0) return;
 
-    html += `<tr><td colspan="${items.length + 1}" class="fw-bold text-accent pt-3">${sec.title}</td></tr>`;
+    html += `<tr><td colspan="${items.length + 1}" class="fw-bold text-accent pt-3">${escapeHtml(sec.title)}</td></tr>`;
     filteredRows.forEach((r) => {
       const winnerIdx = findWinnerIndex(r.label, r.vals);
       html += `
         <tr>
-          <td class="small">${r.label}</td>
+          <td class="small">${escapeHtml(r.label)}</td>
           ${r.vals
             .map((v, idx) => {
               const disp = v !== null && v !== undefined ? v : "N/A";
               const cls = idx === winnerIdx ? "cmp-winner-cell" : "";
-              return `<td class="${cls}">${disp}</td>`;
+              return `<td class="${cls}">${escapeHtml(disp)}</td>`;
             })
             .join("")}
         </tr>`;
@@ -1080,10 +1287,10 @@ $("compareFilterInput")?.addEventListener("input", () => {
 });
 
 // ============================================================================
-// 7. VALUATION PARAMETER RECALCULATION & RESET CONTROLS
+// 8. VALUATION PARAMETER RECALCULATION & RESET CONTROLS
 // ============================================================================
 
-$("recalcBtn").addEventListener("click", () => {
+$("recalcBtn")?.addEventListener("click", () => {
   if (!currentTicker) return;
   sendTelemetry("RECALCULATE_PARAMETERS", {
     graham_mult: $("grahamMultInput").value,
@@ -1094,7 +1301,7 @@ $("recalcBtn").addEventListener("click", () => {
   loadStock(currentTicker, false);
 });
 
-$("resetParamsBtn").addEventListener("click", () => {
+$("resetParamsBtn")?.addEventListener("click", () => {
   $("grahamMultInput").value = 22.5;
   $("growthInput").value = "";
   $("horizonInput").value = "10";
@@ -1103,33 +1310,40 @@ $("resetParamsBtn").addEventListener("click", () => {
 });
 
 // ============================================================================
-// 8. MAIN DATA FETCHER & SINGLE-STOCK DASHBOARD RENDERER
+// 9. SINGLE-STOCK DATA FETCHER & DASHBOARD RENDERER
 // ============================================================================
 
+/**
+ * Fetches full fundamental, sector, guru, and forecast data for one ticker
+ * and renders the dashboard with full error boundary protection.
+ */
 async function loadStock(ticker, updateUrl = true) {
-  currentTicker = ticker;
+  const cleanTicker = (ticker || "").trim();
+  if (!cleanTicker) return;
+
+  currentTicker = cleanTicker;
   if (updateUrl) {
     window.history.pushState(
-      { view: "dashboard", ticker },
+      { view: "dashboard", ticker: cleanTicker },
       "",
-      `${window.location.pathname}?ticker=${encodeURIComponent(ticker)}`
+      `${window.location.pathname}?ticker=${encodeURIComponent(cleanTicker)}`
     );
   }
 
-  $("homeSearchInput").value = "";
-  $("navSearchInput").value = "";
+  if ($("homeSearchInput")) $("homeSearchInput").value = "";
+  if ($("navSearchInput")) $("navSearchInput").value = "";
   showView("dashboard", false);
 
   $("loader").classList.remove("d-none");
   $("dashboard").classList.add("d-none");
   $("errorBox").classList.add("d-none");
 
-  const gMult = $("grahamMultInput").value || 22.5;
-  const gRate = $("growthInput").value;
-  const horizon = $("horizonInput").value || 10;
-  const bYield = $("yieldInput").value || 7.0;
+  const gMult = $("grahamMultInput")?.value || 22.5;
+  const gRate = $("growthInput")?.value || "";
+  const horizon = $("horizonInput")?.value || 10;
+  const bYield = $("yieldInput")?.value || 7.0;
 
-  let url = `/api/analyze/${encodeURIComponent(ticker)}?graham_mult=${gMult}&horizon=${horizon}&bond_yield=${bYield}`;
+  let url = `/api/analyze/${encodeURIComponent(cleanTicker)}?graham_mult=${gMult}&horizon=${horizon}&bond_yield=${bYield}`;
   if (gRate !== "") url += `&growth_rate=${gRate}`;
 
   try {
@@ -1141,7 +1355,15 @@ async function loadStock(ticker, updateUrl = true) {
     const data = await res.json();
     lastData = data;
     syncWatchlistMetadata(data);
-    renderDashboard(data);
+
+    try {
+      renderDashboard(data);
+    } catch (renderErr) {
+      console.error("Dashboard render error:", renderErr);
+      $("dashboard").classList.add("d-none");
+      $("errorBox").textContent = `UI Render Error: ${renderErr.message}`;
+      $("errorBox").classList.remove("d-none");
+    }
   } catch (err) {
     if (!navigator.onLine) {
       window.location.href = "/offline.html";
@@ -1154,55 +1376,85 @@ async function loadStock(ticker, updateUrl = true) {
   }
 }
 
+/**
+ * Populates all Company Header, Sector Playbook, Multi-Guru Advisor, Charts,
+ * Guru Scorecards, and 78-Ratio Grid sections safely.
+ */
 function renderDashboard(data) {
-  $("dashboard").classList.remove("d-none");
-  const { meta, ratios, gurus, forecast } = data;
-  const cur = meta.currency;
+  if (!data || !data.meta) {
+    throw new Error("Incomplete stock payload received from server.");
+  }
 
-  document.title = `${meta.name} (${cur}${meta.cmp}) — QuantValue`;
+  const meta = data.meta || {};
+  const ratios = data.ratios || {};
+  const gurus = data.gurus || {};
+  const forecast = data.forecast || {};
+  const cur = meta.currency || "₹";
 
-  $("compName").textContent = meta.name;
-  $("compTicker").textContent = meta.ticker;
-  $("compMeta").textContent = `${meta.sector} • ${meta.industry}`;
-  $("compPrice").textContent = `${cur}${meta.cmp}`;
+  document.title = `${meta.name || meta.ticker} (${cur}${meta.cmp ?? "N/A"}) — QuantValue`;
+
+  $("compName").textContent = meta.name || meta.ticker || "—";
+  $("compTicker").textContent = meta.ticker || "—";
+  $("compMeta").textContent = `${meta.sector || "N/A"} • ${meta.industry || "N/A"}`;
+  $("compPrice").textContent = `${cur}${meta.cmp ?? "N/A"}`;
   $("comp52w").textContent = `52W High: ${cur}${meta.high_52w || "N/A"} | 52W Low: ${cur}${meta.low_52w || "N/A"}`;
 
-  const lynchCat = gurus.lynch.classification;
+  const lynchCat = gurus?.lynch?.classification || {
+    category: "Unclassified",
+    badge: "secondary",
+    reason: "",
+  };
   const catBadge = $("lynchCategoryBadge");
-  catBadge.textContent = `Lynch Type: ${lynchCat.category}`;
-  catBadge.className = `badge bg-${lynchCat.badge}`;
-  catBadge.title = lynchCat.reason;
+  if (catBadge) {
+    catBadge.textContent = `Lynch Type: ${lynchCat.category}`;
+    catBadge.className = `badge bg-${lynchCat.badge}`;
+    catBadge.title = lynchCat.reason || "";
+  }
 
-  const ai = forecast.ai_advisor;
+  const ai = forecast?.ai_advisor || {};
   const vBadge = $("verdictBadge");
-  vBadge.textContent = ai.overall_verdict;
-  vBadge.className = `badge fs-6 bg-${ai.verdict_badge}`;
+  if (vBadge) {
+    vBadge.textContent = ai.overall_verdict || "N/A";
+    vBadge.className = `badge fs-6 bg-${ai.verdict_badge || "secondary"}`;
+  }
 
   updateWatchlistButtonState();
   renderSectorPlaybook(data.sector_analysis);
 
-  $("grahamMultVal").textContent = $("grahamMultInput").value;
+  $("grahamMultVal").textContent = $("grahamMultInput")?.value || "22.5";
   $("fairValueTag").textContent = `Blended Fair Value: ${cur}${ai.blended_fair_value ?? "N/A"} (MoS: ${ai.margin_of_safety_pct ?? "N/A"}%)`;
 
   const eBadge = $("entryTimingBadge");
-  eBadge.textContent = ai.entry_timing;
-  eBadge.className = `badge bg-${ai.entry_badge}`;
+  if (eBadge) {
+    eBadge.textContent = ai.entry_timing || "N/A";
+    eBadge.className = `badge bg-${ai.entry_badge || "secondary"}`;
+  }
 
-  $("aiGrahamText").textContent = ai.graham_take;
-  $("aiBuffettText").textContent = ai.buffett_take;
-  $("aiLynchText").textContent = ai.lynch_take;
+  $("aiGrahamText").textContent = ai.graham_take || "—";
+  $("aiBuffettText").textContent = ai.buffett_take || "—";
+  $("aiLynchText").textContent = ai.lynch_take || "—";
 
   renderMainScreenerChart();
-  renderProjectionChart(cur, forecast);
-  renderProjectionTable(cur, forecast.projections);
-  renderGuruCards(cur, gurus);
+  if (forecast?.projections) {
+    renderProjectionChart(cur, forecast);
+    renderProjectionTable(cur, forecast.projections);
+  }
+  if (gurus?.graham && gurus?.buffett && gurus?.lynch) {
+    renderGuruCards(cur, gurus);
+  }
   renderRatiosGrid(ratios);
+
+  $("dashboard").classList.remove("d-none");
 }
 
 // ============================================================================
-// 9. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
+// 10. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
 // ============================================================================
 
+/**
+ * Slices daily price arrays to match preset timeframes (1M, 6M, 1Y, 3Y, 5Y,
+ * 7Y, 10Y) or any dynamic custom year count ("4Y", "12Y", etc.).
+ */
 function sliceByTimeframe(dates, arraysObj, tf) {
   if (!dates || dates.length === 0 || tf === "MAX") {
     return { dates, ...arraysObj };
@@ -1228,6 +1480,7 @@ function sliceByTimeframe(dates, arraysObj, tf) {
   }
   return sliced;
 }
+
 function computeRangeMetrics(startDateStr, endDateStr, startVal, endVal) {
   if (!startVal || !endVal || startVal <= 0) return null;
   const totalPct = ((endVal - startVal) / startVal) * 100.0;
@@ -1244,6 +1497,7 @@ function computeRangeMetrics(startDateStr, endDateStr, startVal, endVal) {
 
 function updatePeriodReturnPill(dates, values) {
   const pill = $("periodReturnReadout");
+  if (!pill) return;
   if (!showReturnBanner || !dates || dates.length < 2) {
     pill.classList.add("d-none");
     return;
@@ -1312,7 +1566,7 @@ function renderSeriesCheckboxes(chart) {
     labelEl.innerHTML = `
       <input type="checkbox" class="form-check-input mt-0" ${visible ? "checked" : ""}
              style="accent-color: ${color}; cursor: pointer;" />
-      <span>${ds.label}</span>
+      <span>${escapeHtml(ds.label)}</span>
     `;
     labelEl.querySelector("input").addEventListener("change", (e) => {
       chart.setDatasetVisibility(idx, e.target.checked);
@@ -1325,11 +1579,11 @@ function renderSeriesCheckboxes(chart) {
 function renderMainScreenerChart() {
   if (!lastData) return;
   if (charts.screenerMain) charts.screenerMain.destroy();
-  $("dragRangeBanner").classList.add("d-none");
-  $("dragHighlightBox").classList.add("d-none");
+  $("dragRangeBanner")?.classList.add("d-none");
+  $("dragHighlightBox")?.classList.add("d-none");
 
-  const cur = lastData.meta.currency;
-  const pc = lastData.forecast.price_chart || {};
+  const cur = lastData.meta.currency || "₹";
+  const pc = lastData.forecast?.price_chart || {};
   const hs = lastData.historical_series || {};
   const isLight = document.documentElement.getAttribute("data-theme") === "white";
   const tickColor = isLight ? "#334155" : "#cbd5e1";
@@ -1466,7 +1720,7 @@ function renderMainScreenerChart() {
   }
 
   const hasValidData = primaryValues && primaryValues.some((v) => v !== null && v !== undefined && !Number.isNaN(v));
-  $("mainChartNoData").classList.toggle("d-none", hasValidData);
+  $("mainChartNoData")?.classList.toggle("d-none", hasValidData);
   updatePeriodReturnPill(labels, primaryValues);
 
   const scales = {
@@ -1498,7 +1752,7 @@ function renderMainScreenerChart() {
   renderSeriesCheckboxes(charts.screenerMain);
 }
 
-$("mainChartWrapper").addEventListener("mouseleave", () => {
+$("mainChartWrapper")?.addEventListener("mouseleave", () => {
   if (charts.screenerMain) {
     charts.screenerMain._hoverX = null;
     charts.screenerMain.draw();
@@ -1543,7 +1797,7 @@ document.querySelectorAll(".chart-mode-btn").forEach((btn) => {
   });
 });
 
-$("returnToggleBtn").addEventListener("click", () => {
+$("returnToggleBtn")?.addEventListener("click", () => {
   showReturnBanner = !showReturnBanner;
   $("returnToggleBtn").classList.toggle("active", showReturnBanner);
   renderMainScreenerChart();
@@ -1553,6 +1807,8 @@ $("returnToggleBtn").addEventListener("click", () => {
   const wrapper = $("mainChartWrapper");
   const box = $("dragHighlightBox");
   const banner = $("dragRangeBanner");
+  if (!wrapper || !box || !banner) return;
+
   let isDragging = false;
   let startX = 0;
 
@@ -1590,7 +1846,7 @@ $("returnToggleBtn").addEventListener("click", () => {
       const m = computeRangeMetrics(d1, d2, v1, v2);
       if (m) {
         const pos = parseFloat(m.totalPct) >= 0;
-        banner.innerHTML = `${d1} → ${d2} &nbsp;|&nbsp; <span class="${pos ? "text-success" : "text-danger"} fw-bold">${pos ? "↗" : "↘"} ${m.totalPct}%</span>${m.cagr !== null ? ` &nbsp;|&nbsp; <strong>${m.cagr}% CAGR</strong>` : ""}`;
+        banner.innerHTML = `${escapeHtml(d1)} → ${escapeHtml(d2)} &nbsp;|&nbsp; <span class="${pos ? "text-success" : "text-danger"} fw-bold">${pos ? "↗" : "↘"} ${m.totalPct}%</span>${m.cagr !== null ? ` &nbsp;|&nbsp; <strong>${m.cagr}% CAGR</strong>` : ""}`;
         banner.classList.remove("d-none");
       }
     }
@@ -1607,24 +1863,24 @@ $("returnToggleBtn").addEventListener("click", () => {
 })();
 
 // ============================================================================
-// 10. 10/20-YEAR SHARE PRICE PROJECTION CHART & COMPOUNDING TABLE
+// 11. 10/20-YEAR SHARE PRICE PROJECTION CHART & COMPOUNDING TABLE
 // ============================================================================
 
 function renderProjectionChart(cur, forecast) {
   if (charts.projChart) charts.projChart.destroy();
   const pr = forecast.projections;
-  const assump = forecast.assumptions;
+  const assump = forecast.assumptions || {};
   const isLight = document.documentElement.getAttribute("data-theme") === "white";
   const tickColor = isLight ? "#334155" : "#cbd5e1";
 
-  $("projAssumptionsTag").textContent = `Applied Growth: ${assump.applied_growth_pct}%/yr | Terminal P/E: ${assump.terminal_pe_used}x`;
+  $("projAssumptionsTag").textContent = `Applied Growth: ${assump.applied_growth_pct ?? "N/A"}%/yr | Terminal P/E: ${assump.terminal_pe_used ?? "N/A"}x`;
   const hasProj = pr.price_base && pr.price_base.some((v) => v > 0);
-  $("projChartNoData").classList.toggle("d-none", hasProj);
+  $("projChartNoData")?.classList.toggle("d-none", hasProj);
 
   charts.projChart = new Chart($("priceProjectionChart"), {
     type: "line",
     data: {
-      labels: pr.years.map((y) => `Yr ${y}`),
+      labels: (pr.years || []).map((y) => `Yr ${y}`),
       datasets: [
         { label: `Bull Case (${cur})`, data: pr.price_bull, borderColor: "#22c55e", borderDash: [4, 4], tension: 0.25 },
         { label: `Base Case (${cur})`, data: pr.price_base, borderColor: "#c084fc", borderWidth: 2.5, tension: 0.25 },
@@ -1641,21 +1897,23 @@ function renderProjectionChart(cur, forecast) {
 
 function renderProjectionTable(cur, pr) {
   const tbody = $("projectionTableBody");
-  tbody.innerHTML = "";
-  pr.years.forEach((yr, idx) => {
-    tbody.innerHTML += `
+  if (!tbody) return;
+  tbody.innerHTML = (pr.years || [])
+    .map(
+      (yr, idx) => `
       <tr>
         <td>Year ${yr}</td>
-        <td class="fw-semibold text-accent">${cur}${pr.price_base[idx]}</td>
-        <td>${cur}${pr.eps[idx]}</td>
-        <td>${cur}${pr.bvps[idx]}</td>
-        <td>${cur}${pr.sales_per_share[idx]}</td>
-      </tr>`;
-  });
+        <td class="fw-semibold text-accent">${escapeHtml(cur)}${pr.price_base[idx]}</td>
+        <td>${escapeHtml(cur)}${pr.eps[idx]}</td>
+        <td>${escapeHtml(cur)}${pr.bvps[idx]}</td>
+        <td>${escapeHtml(cur)}${pr.sales_per_share[idx]}</td>
+      </tr>`
+    )
+    .join("");
 }
 
 // ============================================================================
-// 11. SECTOR PLAYBOOK, SEPARATE GURU EVALUATIONS & 78-RATIO GRID
+// 12. SECTOR PLAYBOOK, GURU SCORECARDS & 78-RATIO GRID
 // ============================================================================
 
 function renderSectorPlaybook(sectorData) {
@@ -1663,7 +1921,7 @@ function renderSectorPlaybook(sectorData) {
   if (!card || !sectorData) return;
 
   $("sectorPlaybookTitle").textContent = sectorData.title || "Sector-Specific Investor Playbook";
-  $("sectorLabelBadge").textContent = `${sectorData.sector} • ${sectorData.industry}`;
+  $("sectorLabelBadge").textContent = `${sectorData.sector || "N/A"} • ${sectorData.industry || "N/A"}`;
 
   const vBadge = $("sectorVerdictBadge");
   vBadge.textContent = sectorData.verdict || "—";
@@ -1672,21 +1930,22 @@ function renderSectorPlaybook(sectorData) {
   $("sectorRuleSummary").textContent = sectorData.summary_rule || "";
 
   const row = $("sectorChecksRow");
-  row.innerHTML = "";
-  (sectorData.checks || []).forEach((c) => {
-    row.innerHTML += `
+  row.innerHTML = (sectorData.checks || [])
+    .map(
+      (c) => `
       <div class="col-md-6 col-lg">
         <div class="ratio-tile h-100 d-flex flex-column justify-content-between">
           <div>
             <div class="d-flex justify-content-between align-items-center gap-1 mb-1">
-              <span class="small fw-semibold">${c.passed ? "✅" : "❌"} ${c.metric}</span>
+              <span class="small fw-semibold">${c.passed ? "✅" : "❌"} ${escapeHtml(c.metric)}</span>
             </div>
-            <div class="fs-6 fw-bold text-accent mb-1">${c.actual ?? "N/A"}</div>
+            <div class="fs-6 fw-bold text-accent mb-1">${escapeHtml(c.actual ?? "N/A")}</div>
           </div>
-          <div class="small text-muted-custom" style="font-size: 0.76rem;">${c.why}</div>
+          <div class="small text-muted-custom" style="font-size: 0.76rem;">${escapeHtml(c.why)}</div>
         </div>
-      </div>`;
-  });
+      </div>`
+    )
+    .join("");
 }
 
 function renderGuruCards(cur, gurus) {
@@ -1695,52 +1954,53 @@ function renderGuruCards(cur, gurus) {
       title: "Benjamin Graham (Deep Value)",
       color: "info",
       score: gurus.graham.score,
-      metrics: `Graham No: <strong>${cur}${gurus.graham.graham_number ?? "N/A"}</strong> | Intrinsic: <strong>${cur}${gurus.graham.intrinsic_value ?? "N/A"}</strong> | NCAVPS: <strong>${cur}${gurus.graham.ncavps ?? "N/A"}</strong> | FCF Yield: <strong>${gurus.graham.fcf_yield_pct ?? "N/A"}%</strong>`,
-      checks: gurus.graham.checks,
+      metrics: `Graham No: <strong>${escapeHtml(cur)}${gurus.graham.graham_number ?? "N/A"}</strong> | Intrinsic: <strong>${escapeHtml(cur)}${gurus.graham.intrinsic_value ?? "N/A"}</strong> | NCAVPS: <strong>${escapeHtml(cur)}${gurus.graham.ncavps ?? "N/A"}</strong> | FCF Yield: <strong>${gurus.graham.fcf_yield_pct ?? "N/A"}%</strong>`,
+      checks: gurus.graham.checks || [],
     },
     {
       title: "Warren Buffett (Moat & Quality)",
       color: "warning",
       score: gurus.buffett.score,
-      metrics: `Owner Earnings: <strong>${gurus.buffett.owner_earnings}</strong> | FCF: <strong>${gurus.buffett.fcf_last ?? "N/A"}</strong> | FCF Yield: <strong>${gurus.buffett.fcf_yield_pct ?? "N/A"}%</strong> | FCF/PAT: <strong>${gurus.buffett.fcf_to_pat_pct ?? "N/A"}%</strong>`,
-      checks: gurus.buffett.checks,
+      metrics: `Owner Earnings: <strong>${gurus.buffett.owner_earnings ?? "N/A"}</strong> | FCF: <strong>${gurus.buffett.fcf_last ?? "N/A"}</strong> | FCF Yield: <strong>${gurus.buffett.fcf_yield_pct ?? "N/A"}%</strong> | FCF/PAT: <strong>${gurus.buffett.fcf_to_pat_pct ?? "N/A"}%</strong>`,
+      checks: gurus.buffett.checks || [],
     },
     {
-      title: `Peter Lynch (${gurus.lynch.classification.category})`,
+      title: `Peter Lynch (${gurus.lynch.classification?.category || "Growth"})`,
       color: "success",
       score: gurus.lynch.score,
-      metrics: `PEGY: <strong>${gurus.lynch.pegy_ratio ?? "N/A"}</strong> | Ex-Cash P/E: <strong>${gurus.lynch.ex_cash_pe ?? "N/A"}</strong> | P/FCF: <strong>${gurus.lynch.price_to_fcf ?? "N/A"}</strong> | Net Cash/Sh: <strong>${cur}${gurus.lynch.net_cash_per_share}</strong>`,
-      checks: gurus.lynch.checks,
+      metrics: `PEGY: <strong>${gurus.lynch.pegy_ratio ?? "N/A"}</strong> | Ex-Cash P/E: <strong>${gurus.lynch.ex_cash_pe ?? "N/A"}</strong> | P/FCF: <strong>${gurus.lynch.price_to_fcf ?? "N/A"}</strong> | Net Cash/Sh: <strong>${escapeHtml(cur)}${gurus.lynch.net_cash_per_share ?? "N/A"}</strong>`,
+      checks: gurus.lynch.checks || [],
     },
   ];
 
   const row = $("guruCardsRow");
-  row.innerHTML = "";
-  configs.forEach((g) => {
-    const listHtml = g.checks
-      .map(
-        (c) => `
-        <li class="list-group-item bg-transparent border-secondary-subtle d-flex justify-content-between align-items-center px-0 py-1 small" style="color: inherit;">
-          <span>${c.passed ? "✅" : "❌"} ${c.rule}</span>
-          <span class="badge bg-dark border border-secondary">${c.value ?? "N/A"}</span>
-        </li>`
-      )
-      .join("");
+  row.innerHTML = configs
+    .map((g) => {
+      const listHtml = g.checks
+        .map(
+          (c) => `
+          <li class="list-group-item bg-transparent border-secondary-subtle d-flex justify-content-between align-items-center px-0 py-1 small" style="color: inherit;">
+            <span>${c.passed ? "✅" : "❌"} ${escapeHtml(c.rule)}</span>
+            <span class="badge bg-dark border border-secondary">${escapeHtml(c.value ?? "N/A")}</span>
+          </li>`
+        )
+        .join("");
 
-    row.innerHTML += `
-      <div class="col-lg-4">
-        <div class="card glass-card h-100">
-          <div class="card-header border-secondary-subtle d-flex justify-content-between align-items-center">
-            <span class="fw-bold text-${g.color}">${g.title}</span>
-            <span class="badge bg-${g.color} text-dark fw-bold">${g.score}/100</span>
+      return `
+        <div class="col-lg-4">
+          <div class="card glass-card h-100">
+            <div class="card-header border-secondary-subtle d-flex justify-content-between align-items-center">
+              <span class="fw-bold text-${g.color}">${escapeHtml(g.title)}</span>
+              <span class="badge bg-${g.color} text-dark fw-bold">${g.score}/100</span>
+            </div>
+            <div class="card-body">
+              <div class="small text-muted-custom mb-2">${g.metrics}</div>
+              <ul class="list-group list-group-flush">${listHtml}</ul>
+            </div>
           </div>
-          <div class="card-body">
-            <div class="small text-muted-custom mb-2">${g.metrics}</div>
-            <ul class="list-group list-group-flush">${listHtml}</ul>
-          </div>
-        </div>
-      </div>`;
-  });
+        </div>`;
+    })
+    .join("");
 }
 
 window.openRatioModal = function (label, currentVal = null) {
@@ -1749,22 +2009,22 @@ window.openRatioModal = function (label, currentVal = null) {
 
   $("guideModalTitle").textContent = label;
   $("guideModalBody").innerHTML = `
-    ${currentVal !== null ? `<div class="alert alert-dark border-secondary py-2 mb-3">Current Stock Value: <strong class="text-accent">${currentVal}</strong></div>` : ""}
+    ${currentVal !== null ? `<div class="alert alert-dark border-secondary py-2 mb-3">Current Stock Value: <strong class="text-accent">${escapeHtml(currentVal)}</strong></div>` : ""}
     <div class="mb-3">
       <div class="small text-uppercase text-muted-custom fw-bold">Formula</div>
-      <div class="p-2 rounded bg-dark border border-secondary font-monospace small mt-1 text-light">${info.formula}</div>
+      <div class="p-2 rounded bg-dark border border-secondary font-monospace small mt-1 text-light">${escapeHtml(info.formula)}</div>
     </div>
     <div class="mb-3">
       <div class="small text-uppercase text-muted-custom fw-bold">Purpose &amp; How to Use It</div>
-      <p class="mb-0 mt-1">${info.purpose}</p>
+      <p class="mb-0 mt-1">${escapeHtml(info.purpose)}</p>
     </div>
     <div class="mb-3">
       <div class="small text-uppercase text-muted-custom fw-bold">Ideal Benchmark</div>
-      <p class="mb-0 mt-1 text-info">${info.benchmark}</p>
+      <p class="mb-0 mt-1 text-info">${escapeHtml(info.benchmark)}</p>
     </div>
     <div>
       <div class="small text-uppercase text-muted-custom fw-bold">Worked Example</div>
-      <div class="p-2 rounded bg-dark border border-secondary-subtle small mt-1 text-light">${info.example}</div>
+      <div class="p-2 rounded bg-dark border border-secondary-subtle small mt-1 text-light">${escapeHtml(info.example)}</div>
     </div>
   `;
   new bootstrap.Modal($("ratioGuideModal")).show();
@@ -1773,7 +2033,8 @@ window.openRatioModal = function (label, currentVal = null) {
 
 $("openGuideModalBtn")?.addEventListener("click", () => {
   if (typeof RATIOS_GUIDE === "undefined") return;
-  $("guideModalTitle").textContent = "📘 78-Ratio Encyclopedia & Reference Guide";
+  const count = Object.keys(RATIOS_GUIDE).length;
+  $("guideModalTitle").textContent = `📘 ${count}-Ratio Encyclopedia & Reference Guide`;
 
   const renderGuideList = (query = "") => {
     const q = query.toLowerCase().trim();
@@ -1784,23 +2045,24 @@ $("openGuideModalBtn")?.addEventListener("click", () => {
         item.purpose.toLowerCase().includes(q) ||
         item.formula.toLowerCase().includes(q)
     );
-    $("guideListContainer").innerHTML = entries
-      .map(
-        ([title, item]) => `
-        <div class="mb-3 pb-3 border-bottom border-secondary-subtle">
-          <h6 class="fw-bold text-info mb-1">${title}</h6>
-          <div class="small font-monospace mb-1"><strong>Formula:</strong> ${item.formula}</div>
-          <div class="small mb-1"><strong>Purpose:</strong> ${item.purpose}</div>
-          <div class="small text-success mb-1"><strong>Benchmark:</strong> ${item.benchmark}</div>
-          <div class="small text-muted-custom"><strong>Example:</strong> ${item.example}</div>
-        </div>`
-      )
-      .join("") || `<div class="text-muted-custom small">No matching ratio found.</div>`;
+    $("guideListContainer").innerHTML =
+      entries
+        .map(
+          ([title, item]) => `
+          <div class="mb-3 pb-3 border-bottom border-secondary-subtle">
+            <h6 class="fw-bold text-info mb-1">${escapeHtml(title)}</h6>
+            <div class="small font-monospace mb-1"><strong>Formula:</strong> ${escapeHtml(item.formula)}</div>
+            <div class="small mb-1"><strong>Purpose:</strong> ${escapeHtml(item.purpose)}</div>
+            <div class="small text-success mb-1"><strong>Benchmark:</strong> ${escapeHtml(item.benchmark)}</div>
+            <div class="small text-muted-custom"><strong>Example:</strong> ${escapeHtml(item.example)}</div>
+          </div>`
+        )
+        .join("") || `<div class="text-muted-custom small">No matching ratio found.</div>`;
   };
 
   $("guideModalBody").innerHTML = `
     <input type="text" id="modalGuideSearchInput" class="form-control form-control-sm form-control-themed mb-3"
-           placeholder="Search any of the 78 ratios (e.g., Graham, ROIC, Altman, Piotroski, PEG)..." />
+           placeholder="Search any ratio (e.g., Graham, ROIC, Altman, Piotroski, PEG)..." />
     <div id="guideListContainer"></div>
   `;
   renderGuideList("");
@@ -1812,30 +2074,32 @@ $("openGuideModalBtn")?.addEventListener("click", () => {
 
 function renderRatiosGrid(ratiosObj) {
   const grid = $("ratiosGrid");
-  const filterTxt = $("ratioFilterInput").value.toLowerCase().trim();
+  if (!grid) return;
+  const filterTxt = ($("ratioFilterInput")?.value || "").toLowerCase().trim();
   grid.innerHTML = "";
 
-  Object.entries(ratiosObj).forEach(([catKey, items]) => {
+  Object.entries(ratiosObj || {}).forEach(([catKey, items]) => {
     if (activeCategory !== "all" && activeCategory !== catKey) return;
-    Object.entries(items).forEach(([label, val]) => {
+    Object.entries(items || {}).forEach(([label, val]) => {
       if (filterTxt && !label.toLowerCase().includes(filterTxt)) return;
       const displayVal = val !== null && val !== undefined ? val : "N/A";
-      const safeLabel = label.replace(/'/g, "\\'");
-      const safeVal = String(displayVal).replace(/'/g, "\\'");
 
-      grid.innerHTML += `
-        <div class="col-6 col-md-4 col-lg-3">
-          <div class="ratio-tile h-100 d-flex flex-column justify-content-between"
-               style="cursor: pointer;"
-               title="Click for formula, purpose & worked example"
-               onclick="openRatioModal('${safeLabel}', '${safeVal}')">
-            <div class="d-flex justify-content-between align-items-start gap-1">
-              <span class="small text-muted-custom">${label}</span>
-              <span class="badge bg-dark border border-secondary text-info" style="font-size: 0.65rem;">?</span>
-            </div>
-            <div class="fs-6 fw-bold mt-1">${displayVal}</div>
+      const colDiv = document.createElement("div");
+      colDiv.className = "col-6 col-md-4 col-lg-3";
+      colDiv.innerHTML = `
+        <div class="ratio-tile h-100 d-flex flex-column justify-content-between"
+             style="cursor: pointer;"
+             title="Click for formula, purpose & worked example">
+          <div class="d-flex justify-content-between align-items-start gap-1">
+            <span class="small text-muted-custom">${escapeHtml(label)}</span>
+            <span class="badge bg-dark border border-secondary text-info" style="font-size: 0.65rem;">?</span>
           </div>
+          <div class="fs-6 fw-bold mt-1">${escapeHtml(displayVal)}</div>
         </div>`;
+      colDiv.querySelector(".ratio-tile").addEventListener("click", () => {
+        window.openRatioModal(label, String(displayVal));
+      });
+      grid.appendChild(colDiv);
     });
   });
 }
@@ -1849,21 +2113,22 @@ document.querySelectorAll("#ratioTabs .nav-link").forEach((btn) => {
   });
 });
 
-$("ratioFilterInput").addEventListener("input", () => {
+$("ratioFilterInput")?.addEventListener("input", () => {
   if (lastData) renderRatiosGrid(lastData.ratios);
 });
 
 // ============================================================================
-// 12. 3-COLOR VALUATION WATCHLIST (Green Undervalued | Yellow Fair | Red Overvalued)
+// 13. 3-COLOR VALUATION WATCHLIST (Undervalued | Fair | Overvalued)
 // ============================================================================
 
 function getWatchlist() {
-  return JSON.parse(localStorage.getItem("qv_watchlist_v2") || "[]");
+  const list = readLocalJson("qv_watchlist_v2", []);
+  return Array.isArray(list) ? list : [];
 }
 
 function saveWatchlist(list) {
-  localStorage.setItem("qv_watchlist_v2", JSON.stringify(list));
-  $("watchlistCountBadge").textContent = list.length;
+  writeLocalJson("qv_watchlist_v2", list);
+  if ($("watchlistCountBadge")) $("watchlistCountBadge").textContent = list.length;
 }
 
 function syncWatchlistMetadata(data) {
@@ -1874,9 +2139,9 @@ function syncWatchlistMetadata(data) {
       ticker: data.meta.ticker,
       name: data.meta.name,
       cmp: `${data.meta.currency}${data.meta.cmp}`,
-      fairValue: `${data.meta.currency}${data.forecast.ai_advisor.blended_fair_value ?? "N/A"}`,
-      verdict: data.forecast.ai_advisor.overall_verdict,
-      badge: data.forecast.ai_advisor.verdict_badge,
+      fairValue: `${data.meta.currency}${data.forecast?.ai_advisor?.blended_fair_value ?? "N/A"}`,
+      verdict: data.forecast?.ai_advisor?.overall_verdict || "N/A",
+      badge: data.forecast?.ai_advisor?.verdict_badge || "secondary",
     };
     saveWatchlist(list);
   }
@@ -1886,11 +2151,12 @@ function updateWatchlistButtonState() {
   if (!currentTicker) return;
   const exists = getWatchlist().some((w) => w.ticker === currentTicker);
   const btn = $("toggleWatchlistStockBtn");
+  if (!btn) return;
   btn.textContent = exists ? "★ In Watchlist (Remove)" : "+ Add to Watchlist";
   btn.className = exists ? "btn btn-sm btn-warning text-dark fw-semibold ms-1" : "btn btn-sm btn-outline-warning ms-1";
 }
 
-$("toggleWatchlistStockBtn").addEventListener("click", () => {
+$("toggleWatchlistStockBtn")?.addEventListener("click", () => {
   if (!lastData) return;
   const list = getWatchlist();
   const idx = list.findIndex((w) => w.ticker === currentTicker);
@@ -1902,11 +2168,11 @@ $("toggleWatchlistStockBtn").addEventListener("click", () => {
       ticker: lastData.meta.ticker,
       name: lastData.meta.name,
       cmp: `${lastData.meta.currency}${lastData.meta.cmp}`,
-      fairValue: `${lastData.meta.currency}${lastData.forecast.ai_advisor.blended_fair_value ?? "N/A"}`,
-      verdict: lastData.forecast.ai_advisor.overall_verdict,
-      badge: lastData.forecast.ai_advisor.verdict_badge,
+      fairValue: `${lastData.meta.currency}${lastData.forecast?.ai_advisor?.blended_fair_value ?? "N/A"}`,
+      verdict: lastData.forecast?.ai_advisor?.overall_verdict || "N/A",
+      badge: lastData.forecast?.ai_advisor?.verdict_badge || "secondary",
     });
-    sendTelemetry("WATCHLIST_ADDED", { verdict: lastData.forecast.ai_advisor.overall_verdict }, currentTicker);
+    sendTelemetry("WATCHLIST_ADDED", { verdict: lastData.forecast?.ai_advisor?.overall_verdict }, currentTicker);
   }
   saveWatchlist(list);
   updateWatchlistButtonState();
@@ -1914,8 +2180,10 @@ $("toggleWatchlistStockBtn").addEventListener("click", () => {
 
 function renderHomeWatchlistPreview() {
   const list = getWatchlist();
-  $("watchlistCountBadge").textContent = list.length;
+  if ($("watchlistCountBadge")) $("watchlistCountBadge").textContent = list.length;
   const box = $("homeWatchlistPreview");
+  if (!box) return;
+
   if (list.length === 0) {
     box.innerHTML = `<span class="text-muted-custom small">No stocks saved yet. Search any stock and click "+ Add to Watchlist".</span>`;
     return;
@@ -1923,17 +2191,23 @@ function renderHomeWatchlistPreview() {
   box.innerHTML = list
     .map(
       (item) => `
-      <button class="btn btn-sm btn-${item.badge || "secondary"} ${item.badge === "warning" ? "text-dark" : ""} fw-semibold"
-              onclick="loadStock('${item.ticker}')">
-        ${item.name} (${item.cmp}) — ${item.verdict}
+      <button class="btn btn-sm btn-${item.badge || "secondary"} ${item.badge === "warning" ? "text-dark" : ""} fw-semibold home-wl-chip"
+              data-ticker="${escapeHtml(item.ticker)}">
+        ${escapeHtml(item.name)} (${escapeHtml(item.cmp)}) — ${escapeHtml(item.verdict)}
       </button>`
     )
     .join("");
+
+  box.querySelectorAll(".home-wl-chip").forEach((btn) => {
+    btn.addEventListener("click", () => loadStock(btn.dataset.ticker));
+  });
 }
 
 function renderFullWatchlistPage() {
   const list = getWatchlist();
   const container = $("watchlistCardsContainer");
+  if (!container) return;
+
   if (list.length === 0) {
     container.innerHTML = `<div class="col-12"><div class="alert alert-secondary">Your watchlist is empty. Search a stock and click "+ Add to Watchlist" to track its valuation color.</div></div>`;
     return;
@@ -1944,30 +2218,35 @@ function renderFullWatchlistPage() {
       <div class="col-md-6 col-lg-4">
         <div class="card border-${item.badge || "secondary"} border-2 glass-card h-100">
           <div class="card-header bg-${item.badge || "secondary"} ${item.badge === "warning" ? "text-dark" : "text-white"} fw-bold d-flex justify-content-between">
-            <span>${item.verdict}</span>
-            <span>${item.ticker}</span>
+            <span>${escapeHtml(item.verdict)}</span>
+            <span>${escapeHtml(item.ticker)}</span>
           </div>
           <div class="card-body">
-            <h5 class="fw-bold mb-1">${item.name}</h5>
-            <div class="small text-muted-custom mb-3">CMP: <strong>${item.cmp}</strong> &nbsp;|&nbsp; Fair Value: <strong>${item.fairValue}</strong></div>
+            <h5 class="fw-bold mb-1">${escapeHtml(item.name)}</h5>
+            <div class="small text-muted-custom mb-3">CMP: <strong>${escapeHtml(item.cmp)}</strong> &nbsp;|&nbsp; Fair Value: <strong>${escapeHtml(item.fairValue)}</strong></div>
             <div class="d-flex gap-2">
-              <button class="btn btn-sm btn-accent w-100" onclick="loadStock('${item.ticker}')">Open Full Analysis</button>
-              <button class="btn btn-sm btn-outline-danger" onclick="removeWatchlistItem('${item.ticker}')">Remove</button>
+              <button class="btn btn-sm btn-accent w-100 wl-open-btn" data-ticker="${escapeHtml(item.ticker)}">Open Full Analysis</button>
+              <button class="btn btn-sm btn-outline-danger wl-remove-btn" data-ticker="${escapeHtml(item.ticker)}">Remove</button>
             </div>
           </div>
         </div>
       </div>`
     )
     .join("");
+
+  container.querySelectorAll(".wl-open-btn").forEach((btn) => {
+    btn.addEventListener("click", () => loadStock(btn.dataset.ticker));
+  });
+  container.querySelectorAll(".wl-remove-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const updated = getWatchlist().filter((w) => w.ticker !== btn.dataset.ticker);
+      saveWatchlist(updated);
+      renderFullWatchlistPage();
+    });
+  });
 }
 
-window.removeWatchlistItem = function (ticker) {
-  const list = getWatchlist().filter((w) => w.ticker !== ticker);
-  saveWatchlist(list);
-  renderFullWatchlistPage();
-};
-
-$("refreshWatchlistBtn").addEventListener("click", async () => {
+$("refreshWatchlistBtn")?.addEventListener("click", async () => {
   const list = getWatchlist();
   for (let i = 0; i < list.length; i++) {
     try {
@@ -1982,10 +2261,14 @@ $("refreshWatchlistBtn").addEventListener("click", async () => {
 });
 
 // ============================================================================
-// 13. DIRECT ONE-CLICK PDF REPORT GENERATOR (Single Stock, Compare & Screener)
+// 14. DIRECT ONE-CLICK PDF REPORT GENERATOR (Single Stock, Compare & Screener)
 // ============================================================================
 
 function exportHtmlToPdf(htmlString, filename) {
+  if (typeof html2pdf === "undefined") {
+    alert("PDF library is still loading. Please try again in a second.");
+    return;
+  }
   const container = document.createElement("div");
   container.innerHTML = htmlString;
   document.body.appendChild(container);
@@ -2010,35 +2293,35 @@ function exportHtmlToPdf(htmlString, filename) {
 $("downloadPdfReportBtn")?.addEventListener("click", () => {
   if (!lastData) return;
   const { meta, ratios, gurus, sector_analysis, forecast } = lastData;
-  const cur = meta.currency;
-  const ai = forecast.ai_advisor;
+  const cur = meta.currency || "₹";
+  const ai = forecast?.ai_advisor || {};
 
   const guruHtml = [
-    { name: "Benjamin Graham", data: gurus.graham },
-    { name: "Warren Buffett", data: gurus.buffett },
-    { name: `Peter Lynch (${gurus.lynch.classification.category})`, data: gurus.lynch },
+    { name: "Benjamin Graham", data: gurus?.graham || { score: "N/A", checks: [] } },
+    { name: "Warren Buffett", data: gurus?.buffett || { score: "N/A", checks: [] } },
+    { name: `Peter Lynch (${gurus?.lynch?.classification?.category || "Growth"})`, data: gurus?.lynch || { score: "N/A", checks: [] } },
   ]
     .map(
       (g) => `
-      <h3 style="margin:12px 0 4px; color:#374151; font-size:14px;">${g.name} — Score: ${g.data.score}/100</h3>
+      <h3 style="margin:12px 0 4px; color:#374151; font-size:14px;">${escapeHtml(g.name)} — Score: ${g.data.score}/100</h3>
       <ul style="padding-left:18px; margin:0 0 8px; font-size:12px;">
-        ${g.data.checks.map((c) => `<li>${c.passed ? "✅" : "❌"} <strong>${c.rule}:</strong> ${c.value ?? "N/A"}</li>`).join("")}
+        ${(g.data.checks || []).map((c) => `<li>${c.passed ? "✅" : "❌"} <strong>${escapeHtml(c.rule)}:</strong> ${escapeHtml(c.value ?? "N/A")}</li>`).join("")}
       </ul>`
     )
     .join("");
 
-  const ratiosHtml = Object.entries(ratios)
+  const ratiosHtml = Object.entries(ratios || {})
     .map(
       ([cat, items]) => `
-      <h3 style="margin:14px 0 4px; color:#374151; font-size:13px; text-transform:uppercase;">${cat.replace("_", " ")}</h3>
+      <h3 style="margin:14px 0 4px; color:#374151; font-size:13px; text-transform:uppercase;">${escapeHtml(cat.replace("_", " "))}</h3>
       <table style="width:100%; border-collapse:collapse; font-size:11px; margin-bottom:8px;">
         <tbody>
-          ${Object.entries(items)
+          ${Object.entries(items || {})
             .map(
               ([k, v]) =>
                 `<tr>
-                  <td style="border:1px solid #d1d5db; padding:4px 8px;">${k}</td>
-                  <td style="border:1px solid #d1d5db; padding:4px 8px; width:30%;"><strong>${v ?? "N/A"}</strong></td>
+                  <td style="border:1px solid #d1d5db; padding:4px 8px;">${escapeHtml(k)}</td>
+                  <td style="border:1px solid #d1d5db; padding:4px 8px; width:30%;"><strong>${escapeHtml(v ?? "N/A")}</strong></td>
                 </tr>`
             )
             .join("")}
@@ -2049,19 +2332,19 @@ $("downloadPdfReportBtn")?.addEventListener("click", () => {
 
   const reportHtml = `
     <div style="font-family: Arial, sans-serif; color:#111827; padding:12px; line-height:1.4;">
-      <h1 style="margin:0 0 4px; color:#4c1d95; font-size:20px;">${meta.name} (${meta.ticker})</h1>
-      <div style="font-size:12px; color:#4b5563; margin-bottom:10px;">${meta.sector} • ${meta.industry} | QuantValue Equity Research Report</div>
+      <h1 style="margin:0 0 4px; color:#4c1d95; font-size:20px;">${escapeHtml(meta.name)} (${escapeHtml(meta.ticker)})</h1>
+      <div style="font-size:12px; color:#4b5563; margin-bottom:10px;">${escapeHtml(meta.sector)} • ${escapeHtml(meta.industry)} | QuantValue Equity Research Report</div>
       <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px; font-size:12px; margin-bottom:12px;">
-        <strong>CMP:</strong> ${cur}${meta.cmp} &nbsp;|&nbsp;
-        <strong>Blended Fair Value:</strong> ${cur}${ai.blended_fair_value ?? "N/A"} (MoS: ${ai.margin_of_safety_pct ?? "N/A"}%) &nbsp;|&nbsp;
-        <strong>Verdict:</strong> ${ai.overall_verdict} (${ai.entry_timing})
+        <strong>CMP:</strong> ${escapeHtml(cur)}${meta.cmp} &nbsp;|&nbsp;
+        <strong>Blended Fair Value:</strong> ${escapeHtml(cur)}${ai.blended_fair_value ?? "N/A"} (MoS: ${ai.margin_of_safety_pct ?? "N/A"}%) &nbsp;|&nbsp;
+        <strong>Verdict:</strong> ${escapeHtml(ai.overall_verdict || "N/A")} (${escapeHtml(ai.entry_timing || "N/A")})
       </div>
-      <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937;">Sector Playbook: ${sector_analysis?.title || "General"} (${sector_analysis?.score ?? "N/A"}/100)</h2>
-      <p style="font-size:12px; margin:4px 0 10px;">${sector_analysis?.summary_rule || ""}</p>
+      <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937;">Sector Playbook: ${escapeHtml(sector_analysis?.title || "General")} (${sector_analysis?.score ?? "N/A"}/100)</h2>
+      <p style="font-size:12px; margin:4px 0 10px;">${escapeHtml(sector_analysis?.summary_rule || "")}</p>
       <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937;">AI Multi-Guru Commentary</h2>
-      <p style="font-size:12px; margin:4px 0;"><strong>Graham:</strong> ${ai.graham_take}</p>
-      <p style="font-size:12px; margin:4px 0;"><strong>Buffett:</strong> ${ai.buffett_take}</p>
-      <p style="font-size:12px; margin:4px 0 10px;"><strong>Lynch:</strong> ${ai.lynch_take}</p>
+      <p style="font-size:12px; margin:4px 0;"><strong>Graham:</strong> ${escapeHtml(ai.graham_take || "")}</p>
+      <p style="font-size:12px; margin:4px 0;"><strong>Buffett:</strong> ${escapeHtml(ai.buffett_take || "")}</p>
+      <p style="font-size:12px; margin:4px 0 10px;"><strong>Lynch:</strong> ${escapeHtml(ai.lynch_take || "")}</p>
       <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937;">Guru Evaluation Checklists</h2>
       ${guruHtml}
       <h2 style="border-bottom:1px solid #e5e7eb; padding-bottom:3px; font-size:15px; color:#1f2937; page-break-before:always;">Complete Fundamental Ratios</h2>
@@ -2077,24 +2360,26 @@ $("downloadComparePdfBtn")?.addEventListener("click", () => {
   const names = lastCompareData.map((it) => it.meta.name).join(" vs ");
   const fileSlug = lastCompareData.map((it) => it.meta.ticker.split(".")[0]).join("_vs_");
 
-  const headerCols = lastCompareData.map((it) => `<th style="border:1px solid #d1d5db; padding:5px 8px; background:#f3f4f6;">${it.meta.name} (${it.meta.ticker})</th>`).join("");
+  const headerCols = lastCompareData
+    .map((it) => `<th style="border:1px solid #d1d5db; padding:5px 8px; background:#f3f4f6;">${escapeHtml(it.meta.name)} (${escapeHtml(it.meta.ticker)})</th>`)
+    .join("");
 
   let bodyRows = `
-    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Current Price</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.meta.currency}${it.meta.cmp}</td>`).join("")}</tr>
-    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Blended Fair Value</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.meta.currency}${it.forecast.ai_advisor.blended_fair_value ?? "N/A"}</td>`).join("")}</tr>
-    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Graham / Buffett / Lynch</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.gurus.graham.score} / ${it.gurus.buffett.score} / ${it.gurus.lynch.score}</td>`).join("")}</tr>
+    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Current Price</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${escapeHtml(it.meta.currency)}${it.meta.cmp}</td>`).join("")}</tr>
+    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Blended Fair Value</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${escapeHtml(it.meta.currency)}${it.forecast?.ai_advisor?.blended_fair_value ?? "N/A"}</td>`).join("")}</tr>
+    <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Graham / Buffett / Lynch</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.gurus?.graham?.score} / ${it.gurus?.buffett?.score} / ${it.gurus?.lynch?.score}</td>`).join("")}</tr>
     <tr><td style="border:1px solid #d1d5db; padding:4px 8px;"><strong>Sector Playbook Score</strong></td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.sector_analysis?.score ?? "N/A"}/100</td>`).join("")}</tr>`;
 
-  Object.keys(lastCompareData[0].ratios).forEach((cat) => {
-    bodyRows += `<tr><td colspan="${lastCompareData.length + 1}" style="background:#ede9fe; color:#4c1d95; font-weight:bold; padding:5px 8px; border:1px solid #d1d5db;">${cat.replace("_", " ").toUpperCase()}</td></tr>`;
-    Object.keys(lastCompareData[0].ratios[cat]).forEach((metric) => {
-      bodyRows += `<tr><td style="border:1px solid #d1d5db; padding:4px 8px;">${metric}</td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${it.ratios[cat]?.[metric] ?? "N/A"}</td>`).join("")}</tr>`;
+  Object.keys(lastCompareData[0].ratios || {}).forEach((cat) => {
+    bodyRows += `<tr><td colspan="${lastCompareData.length + 1}" style="background:#ede9fe; color:#4c1d95; font-weight:bold; padding:5px 8px; border:1px solid #d1d5db;">${escapeHtml(cat.replace("_", " ").toUpperCase())}</td></tr>`;
+    Object.keys(lastCompareData[0].ratios[cat] || {}).forEach((metric) => {
+      bodyRows += `<tr><td style="border:1px solid #d1d5db; padding:4px 8px;">${escapeHtml(metric)}</td>${lastCompareData.map((it) => `<td style="border:1px solid #d1d5db; padding:4px 8px;">${escapeHtml(it.ratios?.[cat]?.[metric] ?? "N/A")}</td>`).join("")}</tr>`;
     });
   });
 
   const cmpHtml = `
     <div style="font-family: Arial, sans-serif; color:#111827; padding:12px;">
-      <h1 style="margin:0 0 6px; color:#4c1d95; font-size:18px;">QuantValue Comparison: ${names}</h1>
+      <h1 style="margin:0 0 6px; color:#4c1d95; font-size:18px;">QuantValue Comparison: ${escapeHtml(names)}</h1>
       <table style="width:100%; border-collapse:collapse; font-size:11px;">
         <thead><tr><th style="border:1px solid #d1d5db; padding:5px 8px; background:#f3f4f6;">Metric</th>${headerCols}</tr></thead>
         <tbody>${bodyRows}</tbody>
@@ -2109,13 +2394,13 @@ $("downloadScreenerPdfBtn")?.addEventListener("click", () => {
   if (!lastScreenerData || !lastScreenerData.results) return;
   const cols = activeScreenerColumns;
   const headerHtml = `<tr><th style="border:1px solid #d1d5db; padding:4px;">Company</th>${cols
-    .map((c) => `<th style="border:1px solid #d1d5db; padding:4px;">${c}</th>`)
+    .map((c) => `<th style="border:1px solid #d1d5db; padding:4px;">${escapeHtml(c)}</th>`)
     .join("")}</tr>`;
   const rowsHtml = lastScreenerData.results
     .map(
       (r) =>
-        `<tr><td style="border:1px solid #d1d5db; padding:4px;"><strong>${r.name}</strong> (${r.ticker})</td>${cols
-          .map((c) => `<td style="border:1px solid #d1d5db; padding:4px;">${r.metrics?.[c] ?? "N/A"}</td>`)
+        `<tr><td style="border:1px solid #d1d5db; padding:4px;"><strong>${escapeHtml(r.name)}</strong> (${escapeHtml(r.ticker)})</td>${cols
+          .map((c) => `<td style="border:1px solid #d1d5db; padding:4px;">${escapeHtml(r.metrics?.[c] ?? "N/A")}</td>`)
           .join("")}</tr>`
     )
     .join("");
@@ -2123,7 +2408,7 @@ $("downloadScreenerPdfBtn")?.addEventListener("click", () => {
   const html = `
     <div style="font-family: Arial, sans-serif; color:#111827; padding:10px;">
       <h2 style="color:#4c1d95; margin:0 0 4px;">QuantValue Custom Query Screen Results</h2>
-      <div style="font-size:11px; margin-bottom:8px;">Universe: ${lastScreenerData.universe_label} | Matches: ${lastScreenerData.matched_count}</div>
+      <div style="font-size:11px; margin-bottom:8px;">Universe: ${escapeHtml(lastScreenerData.universe_label)} | Matches: ${lastScreenerData.matched_count}</div>
       <table style="width:100%; border-collapse:collapse; font-size:9px;">
         <thead>${headerHtml}</thead>
         <tbody>${rowsHtml}</tbody>
@@ -2133,7 +2418,7 @@ $("downloadScreenerPdfBtn")?.addEventListener("click", () => {
 });
 
 // ============================================================================
-// 14. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
+// 15. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
 // ============================================================================
 
 window.addEventListener("popstate", () => {
@@ -2158,6 +2443,7 @@ window.addEventListener("popstate", () => {
 
 applyTheme(localStorage.getItem("qv_theme") || "purple");
 renderHomeWatchlistPreview();
+updateShowAllRatiosCount();
 
 const initialParams = new URLSearchParams(window.location.search);
 const initialTicker = initialParams.get("ticker");
@@ -2179,7 +2465,7 @@ if (initialCompare) {
 }
 
 // ============================================================================
-// 15. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
+// 16. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
 // ============================================================================
 
 if ("serviceWorker" in navigator) {

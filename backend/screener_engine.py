@@ -2,6 +2,10 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+# ============================================================================
+# 1. SECTOR-CATEGORIZED EQUITY UNIVERSE
+# ============================================================================
+
 UNIVERSE_BY_SECTOR = {
     "all": {
         "label": "All Sectors (Flagship Universe)",
@@ -74,7 +78,12 @@ UNIVERSE_BY_SECTOR = {
     },
 }
 
-# Lowercase aliases -> exact canonical metric key
+
+# ============================================================================
+# 2. SHORTHAND ALIASES & PRECOMPUTED LOWERCASE LOOKUP MAPS
+# ============================================================================
+
+# Maps Screener.in shorthand terms -> canonical metric titles in QuantValue
 METRIC_ALIASES = {
     "cmp": "Current Price",
     "price": "Current Price",
@@ -125,6 +134,7 @@ METRIC_ALIASES = {
     "fcf to pat": "FCF to Net Profit (%)",
     "graham number": "Graham Number",
     "intrinsic value": "Graham Intrinsic Value",
+    "ncavps": "Net Current Asset Value Per Share (NCAVPS)",
     "piotroski": "Piotroski F-Score (0-9)",
     "piotroski score": "Piotroski F-Score (0-9)",
     "altman z": "Altman Z-Score",
@@ -143,26 +153,36 @@ METRIC_ALIASES = {
     "pledge": "Pledged Percentage (%)",
 }
 
-# Precomputed lowercase lookup table for O(1) resolution
+# Precomputed lowercase dictionary for O(1) alias resolution
 _LOWER_ALIAS_MAP = {k.lower(): v.lower() for k, v in METRIC_ALIASES.items()}
 
-# In-memory TTL cache for flattened stock rows (15 minutes) so subsequent queries run in <2ms
+# In-memory TTL cache storing flattened stock rows for 15 minutes (900 seconds)
 _SCREENER_ROW_CACHE: dict[str, tuple[float, dict]] = {}
 _CACHE_TTL_SECONDS = 900
 
+# Precompiled regex patterns for fast query parsing
 _CLAUSE_REGEX = re.compile(r"^(.+?)\s*(>=|<=|!=|=|>|<)\s*(-?\d+(?:\.\d+)?)\s*%?$")
 _OR_SPLIT_REGEX = re.compile(r"\bor\b")
 _AND_SPLIT_REGEX = re.compile(r"\band\b")
 
 
-def flatten_stock_metrics(analysis: dict) -> tuple[dict, dict]:
-    """Returns (display_metrics_dict, lowercase_metrics_dict) for O(1) query filtering."""
+# ============================================================================
+# 3. METRIC FLATTENING & CACHED STOCK EVALUATION
+# ============================================================================
+
+def flatten_stock_metrics(analysis: dict) -> tuple[dict, dict, dict]:
+    """
+    Flattens meta values, Guru scores, Sector score, and all 78+ fundamental ratios into:
+      1. display_flat: Canonical display title -> numeric value
+      2. lower_flat: Lowercase title -> numeric value (for O(1) query filtering)
+      3. categorized_ratios: Category key -> list of metric titles (for Ratio Gallery tabs)
+    """
     meta = analysis.get("meta") or {}
     gurus = analysis.get("gurus") or {}
     sec = analysis.get("sector_analysis") or {}
     ai = (analysis.get("forecast") or {}).get("ai_advisor") or {}
 
-    flat = {
+    display_flat = {
         "Current Price": meta.get("cmp"),
         "Blended Fair Value": ai.get("blended_fair_value"),
         "Margin of Safety (%)": ai.get("margin_of_safety_pct"),
@@ -172,15 +192,37 @@ def flatten_stock_metrics(analysis: dict) -> tuple[dict, dict]:
         "Sector Fit Score": sec.get("score"),
     }
 
-    for _, group_dict in (analysis.get("ratios") or {}).items():
-        if isinstance(group_dict, dict):
-            flat.update(group_dict)
+    categorized = {
+        "most_used": [
+            "Current Price",
+            "Market Capitalization",
+            "Price-to-Earnings (P/E)",
+            "Price-to-Book (P/B)",
+            "PEG Ratio",
+            "Return on Capital Employed - ROCE (%)",
+            "Return on Equity - ROE (%)",
+            "Return on Assets - ROA (%)",
+            "Debt-to-Equity (D/E)",
+            "Interest Coverage Ratio",
+            "Free Cash Flow Yield (%)",
+            "Piotroski F-Score (0-9)",
+            "Graham Score",
+            "Buffett Score",
+            "Lynch Score",
+        ]
+    }
 
-    flat_lower = {k.lower(): v for k, v in flat.items()}
-    return flat, flat_lower
+    for cat_key, group_dict in (analysis.get("ratios") or {}).items():
+        if isinstance(group_dict, dict):
+            display_flat.update(group_dict)
+            categorized[cat_key] = list(group_dict.keys())
+
+    lower_flat = {k.lower(): v for k, v in display_flat.items()}
+    return display_flat, lower_flat, categorized
 
 
 def _get_cached_or_analyze(ticker: str, analyze_fn) -> dict | None:
+    """Fetches a stock's flattened row from _SCREENER_ROW_CACHE or computes it once."""
     now = time.time()
     cached = _SCREENER_ROW_CACHE.get(ticker)
     if cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
@@ -188,7 +230,7 @@ def _get_cached_or_analyze(ticker: str, analyze_fn) -> dict | None:
 
     try:
         res = analyze_fn(ticker)
-        flat, flat_lower = flatten_stock_metrics(res)
+        display_flat, lower_flat, categorized = flatten_stock_metrics(res)
         row_obj = {
             "ticker": res["meta"]["ticker"],
             "name": res["meta"]["name"],
@@ -197,8 +239,9 @@ def _get_cached_or_analyze(ticker: str, analyze_fn) -> dict | None:
             "currency": res["meta"]["currency"],
             "verdict": res["forecast"]["ai_advisor"]["overall_verdict"],
             "verdict_badge": res["forecast"]["ai_advisor"]["verdict_badge"],
-            "metrics": flat,
-            "_metrics_lower": flat_lower,
+            "metrics": display_flat,
+            "_metrics_lower": lower_flat,
+            "_categorized": categorized,
         }
         _SCREENER_ROW_CACHE[ticker] = (now, row_obj)
         return row_obj
@@ -206,8 +249,12 @@ def _get_cached_or_analyze(ticker: str, analyze_fn) -> dict | None:
         return None
 
 
+# ============================================================================
+# 4. SAFE LOWERCASE QUERY PARSER & EVALUATOR (ZERO EVAL)
+# ============================================================================
+
 def _resolve_lowercase_key(raw_field_lower: str, lower_keys: list[str]) -> str | None:
-    """Resolves a normalized lowercase field string to an exact lowercase metric key."""
+    """Resolves a normalized lowercase field name to an exact lowercase metric key."""
     cleaned = " ".join(raw_field_lower.split())
     if cleaned in _LOWER_ALIAS_MAP:
         return _LOWER_ALIAS_MAP[cleaned]
@@ -221,8 +268,8 @@ def _resolve_lowercase_key(raw_field_lower: str, lower_keys: list[str]) -> str |
 
 def parse_screener_query(query_str: str, lower_keys: list[str]) -> list[list[tuple[str, str, float]]]:
     """
-    Normalizes the query string to lowercase once and parses OR/AND clauses into
-    (lowercase_metric_key, operator, float_threshold).
+    Normalizes the query string to lowercase once and parses OR-separated blocks
+    of AND-separated conditions into (lowercase_key, operator, float_target).
     """
     q_low = (query_str or "").strip().lower()
     if not q_low:
@@ -246,7 +293,9 @@ def parse_screener_query(query_str: str, lower_keys: list[str]) -> list[list[tup
             raw_field, op, num_str = m.group(1), m.group(2), m.group(3)
             resolved_key = _resolve_lowercase_key(raw_field, lower_keys)
             if not resolved_key:
-                raise ValueError(f"Unknown ratio or field: '{raw_field.strip()}'. Use autocomplete or 'Show All Ratios'.")
+                raise ValueError(
+                    f"Unknown ratio or field: '{raw_field.strip()}'. Use autocomplete or click 'Show All Ratios'."
+                )
             and_conditions.append((resolved_key, op, float(num_str)))
 
         if and_conditions:
@@ -256,6 +305,7 @@ def parse_screener_query(query_str: str, lower_keys: list[str]) -> list[list[tup
 
 
 def _evaluate_condition(actual: float | None, op: str, target: float) -> bool:
+    """Safely evaluates one numeric comparison without eval()."""
     if actual is None or not isinstance(actual, (int, float)):
         return False
     if op == ">":
@@ -274,6 +324,7 @@ def _evaluate_condition(actual: float | None, op: str, target: float) -> bool:
 
 
 def matches_query(metrics_lower: dict, or_groups: list[list[tuple[str, str, float]]]) -> bool:
+    """Returns True if metrics_lower passes all conditions in at least one OR-group."""
     if not or_groups:
         return True
     for and_group in or_groups:
@@ -282,23 +333,32 @@ def matches_query(metrics_lower: dict, or_groups: list[list[tuple[str, str, floa
     return False
 
 
+# ============================================================================
+# 5. MAIN SCREENER EXECUTION ENTRYPOINT
+# ============================================================================
+
 def run_stock_screen(
     analyze_fn,
     query_str: str = "",
     sector_key: str = "all",
     custom_tickers: list[str] | None = None,
 ) -> dict:
-    """Runs the normalized query concurrently with TTL caching for sub-millisecond re-queries."""
+    """
+    Executes a normalized Screener.in-style query concurrently across the selected
+    sector universe or custom ticker list, returning matched stocks and categorized ratios.
+    """
+    clean_sector = (sector_key or "all").strip().lower()
+
     if custom_tickers:
         tickers = []
         for t in custom_tickers:
-            clean = t.strip().upper()
+            clean = (t or "").strip().upper()
             if clean:
                 tickers.append(clean if "." in clean else f"{clean}.NS")
         tickers = list(dict.fromkeys(tickers))[:30]
         universe_label = "Custom / Watchlist Tickers"
     else:
-        sec_obj = UNIVERSE_BY_SECTOR.get(sector_key) or UNIVERSE_BY_SECTOR["all"]
+        sec_obj = UNIVERSE_BY_SECTOR.get(clean_sector) or UNIVERSE_BY_SECTOR["all"]
         tickers = sec_obj["tickers"]
         universe_label = sec_obj["label"]
 
@@ -310,21 +370,28 @@ def run_stock_screen(
             if row is not None:
                 analyzed_rows.append(row)
 
-    available_keys = list(analyzed_rows[0]["metrics"].keys()) if analyzed_rows else list(dict.fromkeys(METRIC_ALIASES.values()))
+    available_keys = (
+        list(analyzed_rows[0]["metrics"].keys())
+        if analyzed_rows
+        else list(dict.fromkeys(METRIC_ALIASES.values()))
+    )
+    categorized_ratios = analyzed_rows[0]["_categorized"] if analyzed_rows else {}
+
     lower_keys = [k.lower() for k in available_keys]
     parsed_rules = parse_screener_query(query_str, lower_keys)
 
     matched = []
     for row in analyzed_rows:
         if matches_query(row["_metrics_lower"], parsed_rules):
-            # Strip internal _metrics_lower before returning JSON payload
-            clean_row = {k: v for k, v in row.items() if k != "_metrics_lower"}
+            clean_row = {k: v for k, v in row.items() if not k.startswith("_")}
             matched.append(clean_row)
 
     return {
         "universe_label": universe_label,
         "scanned_count": len(analyzed_rows),
         "matched_count": len(matched),
+        "total_ratios_count": len(available_keys),
         "available_columns": available_keys,
+        "categorized_ratios": categorized_ratios,
         "results": matched,
     }

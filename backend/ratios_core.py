@@ -2,7 +2,16 @@ import math
 import numpy as np
 import pandas as pd
 
-
+# Initialize balance sheet variables upfront to prevent UnboundLocalError on US/incomplete tickers
+equity_cap = None
+reserves = None
+total_debt = None
+net_worth = None
+current_assets = None
+current_liabilities = None
+cash_equiv = None
+inventory = None
+receivables = None
 def _safe_div(num, den, mult=1.0):
     if num is None or den is None or pd.isna(num) or pd.isna(den) or den == 0:
         return None
