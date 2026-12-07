@@ -13,6 +13,7 @@ from backend.ratios_core import compute_all_ratios
 from backend.gurus import analyze_gurus
 from backend.sector_analyzer import analyze_sector
 from backend.forecaster import build_forecasts_and_verdict
+from backend.screener_engine import UNIVERSE_BY_SECTOR, run_stock_screen
 from backend.logger import log_event, log_error, get_current_analytics_file
 
 app = FastAPI(title="Fundamental Equity Screener & Guru Valuation Engine", version="2.0.0")
@@ -88,6 +89,12 @@ class UILogPayload(BaseModel):
     event_type: str
     ticker: str = ""
     details: dict = {}
+
+
+class ScreenerQueryPayload(BaseModel):
+    query: str = ""
+    sector: str = "all"
+    custom_tickers: list[str] = []
 
 
 @app.post("/api/log")
@@ -167,7 +174,7 @@ def api_compare(tickers: str = Query(..., min_length=2, description="Comma-separ
         with ThreadPoolExecutor(max_workers=3) as executor:
             futures = [executor.submit(_build_single_analysis, t) for t in deduped]
             items = []
-            for idx, fut in enumerate(futures):
+            for fut in futures:
                 try:
                     items.append(fut.result())
                 except ValueError as ve:
@@ -185,6 +192,41 @@ def api_compare(tickers: str = Query(..., min_length=2, description="Comma-separ
     except Exception as e:
         log_error("COMPARE_CRASH", str(e), ",".join(deduped))
         raise HTTPException(status_code=500, detail=f"Comparison error: {str(e)}")
+
+
+@app.get("/api/screener/universe")
+def api_screener_universe():
+    """Returns the sector options and ticker counts available in the Custom Query Screener."""
+    return {
+        "sectors": [
+            {"key": k, "label": v["label"], "count": len(v["tickers"])}
+            for k, v in UNIVERSE_BY_SECTOR.items()
+        ]
+    }
+
+
+@app.post("/api/screener/run")
+def api_screener_run(payload: ScreenerQueryPayload):
+    """Evaluates a Screener.in-style custom query across the selected sector or custom tickers."""
+    try:
+        result = run_stock_screen(
+            analyze_fn=_build_single_analysis,
+            query_str=payload.query,
+            sector_key=payload.sector,
+            custom_tickers=payload.custom_tickers or None,
+        )
+        log_event(
+            "SCREENER_QUERY_RUN",
+            status="SUCCESS",
+            ticker=payload.sector,
+            details={"query": payload.query, "matched": result["matched_count"]},
+        )
+        return _sanitize_json(result)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        log_error("SCREENER_CRASH", str(e), payload.sector)
+        raise HTTPException(status_code=500, detail=f"Screener error: {str(e)}")
 
 
 FRONTEND_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")

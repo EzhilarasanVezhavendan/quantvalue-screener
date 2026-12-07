@@ -3,16 +3,18 @@
  * QuantValue Frontend Controller (frontend/app.js)
  * ============================================================================
  * Manages SPA routing & URL state persistence, theme switching, company search,
- * head-to-head equity comparison, Chart.js multi-metric Screener visualizations
- * with mouse hover crosshairs & drag-to-measure CAGR, sector playbooks, guru
+ * Screener.in-style custom query engine with 10 editable sortable columns,
+ * head-to-head equity comparison, Chart.js multi-metric visualizations with
+ * mouse hover crosshairs & drag-to-measure CAGR, sector playbooks, guru
  * scorecards, 78-ratio filtering, interactive Ratio Guide modal, 3-color
- * watchlist, and Service Worker offline support.
+ * watchlist, direct PDF export, and Service Worker offline support.
  */
 
 let currentTicker = null;
 let activeCategory = "all";
 let lastData = null;
 let lastCompareData = null;
+let lastScreenerData = null;
 let charts = {};
 
 // Screener chart display state
@@ -20,6 +22,26 @@ let activeTimeframe = "MAX";
 let activeChartMode = "price";
 let showReturnBanner = false;
 let activeCompareChartMode = "indexed_price";
+
+// Custom Query Screener table state (10 editable columns + sort state)
+const DEFAULT_SCREENER_COLUMNS = [
+  "Current Price",
+  "Price-to-Earnings (P/E)",
+  "Price-to-Book (P/B)",
+  "PEG Ratio",
+  "Return on Capital Employed - ROCE (%)",
+  "Return on Equity - ROE (%)",
+  "Return on Assets - ROA (%)",
+  "Free Cash Flow Yield (%)",
+  "Debt-to-Equity (D/E)",
+  "Graham Score",
+];
+
+let activeScreenerColumns = JSON.parse(
+  localStorage.getItem("qv_screener_cols_v1") || JSON.stringify(DEFAULT_SCREENER_COLUMNS)
+);
+let screenerSortCol = "Return on Capital Employed - ROCE (%)";
+let screenerSortDir = "desc";
 
 const $ = (id) => document.getElementById(id);
 
@@ -41,6 +63,7 @@ function sendTelemetry(eventType, details = {}, ticker = currentTicker || "") {
 
 function showView(viewName, updateUrl = true) {
   $("homeView").classList.toggle("d-none", viewName !== "home");
+  $("screenerView").classList.toggle("d-none", viewName !== "screener");
   $("compareView").classList.toggle("d-none", viewName !== "compare");
   $("watchlistView").classList.toggle("d-none", viewName !== "watchlist");
   $("dashboard").classList.toggle("d-none", viewName !== "dashboard");
@@ -53,6 +76,15 @@ function showView(viewName, updateUrl = true) {
     renderHomeWatchlistPreview();
     if (updateUrl) {
       window.history.pushState({ view: "home" }, "", window.location.pathname);
+    }
+  }
+
+  if (viewName === "screener") {
+    currentTicker = null;
+    document.title = "Custom Query Screener — QuantValue";
+    renderSavedQueriesStrip();
+    if (updateUrl) {
+      window.history.pushState({ view: "screener" }, "", `${window.location.pathname}?view=screener`);
     }
   }
 
@@ -81,6 +113,8 @@ $("brandHomeLink").addEventListener("click", (e) => {
   showView("home");
 });
 $("navHomeBtn").addEventListener("click", () => showView("home"));
+$("navScreenerBtn").addEventListener("click", () => showView("screener"));
+$("openScreenerFromHomeBtn")?.addEventListener("click", () => showView("screener"));
 $("navCompareBtn").addEventListener("click", () => showView("compare"));
 $("navWatchlistBtn").addEventListener("click", () => showView("watchlist"));
 $("openWatchlistFromHomeBtn").addEventListener("click", () => showView("watchlist"));
@@ -194,8 +228,6 @@ function bindSearchPair(inputEl, dropdownEl, btnEl, onSelectCallback = null) {
 
 bindSearchPair($("homeSearchInput"), $("homeSearchDropdown"), $("homeSearchBtn"));
 bindSearchPair($("navSearchInput"), $("navSearchDropdown"), $("navSearchBtn"));
-
-// Bind autocomplete to the 3 Compare input boxes
 bindSearchPair($("cmpInput1"), $("cmpDropdown1"), null, () => {});
 bindSearchPair($("cmpInput2"), $("cmpDropdown2"), null, () => {});
 bindSearchPair($("cmpInput3"), $("cmpDropdown3"), null, () => {});
@@ -222,7 +254,330 @@ $("compareThisStockBtn")?.addEventListener("click", () => {
 });
 
 // ============================================================================
-// 5. HEAD-TO-HEAD COMPARISON CONTROLLER & RENDERERS
+// 5. CUSTOM QUERY SCREENER (Sector Filter + 10 Sortable Columns + Saved Queries)
+// ============================================================================
+
+$("screenerSectorSelect")?.addEventListener("change", (e) => {
+  $("screenerCustomTickersBox").classList.toggle("d-none", e.target.value !== "custom");
+});
+
+document.querySelectorAll(".preset-screen-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    $("screenerSectorSelect").value = btn.dataset.sector || "all";
+    $("screenerCustomTickersBox").classList.add("d-none");
+    $("screenerQueryInput").value = btn.dataset.query || "";
+    executeScreenerQuery();
+  });
+});
+
+$("clearScreenerQueryBtn")?.addEventListener("click", () => {
+  $("screenerQueryInput").value = "";
+  $("screenerResultsCard").classList.add("d-none");
+  $("errorBox").classList.add("d-none");
+});
+
+$("runScreenerQueryBtn")?.addEventListener("click", executeScreenerQuery);
+
+async function executeScreenerQuery() {
+  const sectorVal = $("screenerSectorSelect").value;
+  const queryText = $("screenerQueryInput").value.trim();
+  let customTickers = [];
+
+  if (sectorVal === "watchlist") {
+    customTickers = getWatchlist().map((w) => w.ticker);
+    if (customTickers.length === 0) {
+      $("errorBox").textContent = "Your Watchlist is empty. Add stocks to your Watchlist or choose a Sector.";
+      $("errorBox").classList.remove("d-none");
+      return;
+    }
+  } else if (sectorVal === "custom") {
+    customTickers = $("screenerCustomTickersInput")
+      .value.split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (customTickers.length === 0) {
+      $("errorBox").textContent = "Please enter at least one ticker in the Custom Tickers box.";
+      $("errorBox").classList.remove("d-none");
+      return;
+    }
+  }
+
+  $("loaderText").textContent = "Running custom query screen across sector companies & computing 78+ ratios...";
+  $("loader").classList.remove("d-none");
+  $("errorBox").classList.add("d-none");
+
+  try {
+    const res = await fetch("/api/screener/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: queryText,
+        sector: sectorVal,
+        custom_tickers: customTickers,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.detail || "Failed to execute query.");
+    }
+    lastScreenerData = await res.json();
+    renderScreenerResultsTable();
+    sendTelemetry("SCREENER_QUERY_EXECUTED", {
+      sector: sectorVal,
+      matched: lastScreenerData.matched_count,
+    });
+  } catch (err) {
+    $("errorBox").textContent = err.message;
+    $("errorBox").classList.remove("d-none");
+  } finally {
+    $("loader").classList.add("d-none");
+    $("loaderText").textContent = "Crawling historical statements, full price timeline, and computing 78+ ratios...";
+  }
+}
+
+function renderScreenerResultsTable() {
+  if (!lastScreenerData) return;
+  $("screenerResultsCard").classList.remove("d-none");
+  $("screenerResultSummary").textContent = `${lastScreenerData.matched_count} results found (out of ${lastScreenerData.scanned_count} companies scanned in ${lastScreenerData.universe_label})`;
+
+  const head = $("screenerResultsHead");
+  const body = $("screenerResultsBody");
+
+  // Sort rows by active column & direction
+  const rows = [...(lastScreenerData.results || [])];
+  if (screenerSortCol) {
+    rows.sort((a, b) => {
+      if (screenerSortCol === "__name__") {
+        return screenerSortDir === "asc"
+          ? a.name.localeCompare(b.name)
+          : b.name.localeCompare(a.name);
+      }
+      const va = a.metrics?.[screenerSortCol];
+      const vb = b.metrics?.[screenerSortCol];
+      const na = typeof va === "number" && !Number.isNaN(va) ? va : -Infinity;
+      const nb = typeof vb === "number" && !Number.isNaN(vb) ? vb : -Infinity;
+      return screenerSortDir === "asc" ? na - nb : nb - na;
+    });
+  }
+
+  const arrow = (colKey) => {
+    if (screenerSortCol !== colKey) return "";
+    return screenerSortDir === "asc" ? " ↑" : " ↓";
+  };
+
+  head.innerHTML = `
+    <tr class="text-muted-custom">
+      <th>S.No.</th>
+      <th class="sortable-th" data-sort-col="__name__">Company${arrow("__name__")}</th>
+      <th>Sector</th>
+      ${activeScreenerColumns
+        .map((col) => `<th class="sortable-th text-end" data-sort-col="${col}">${col}${arrow(col)}</th>`)
+        .join("")}
+    </tr>`;
+
+  head.querySelectorAll(".sortable-th").forEach((th) => {
+    th.addEventListener("click", () => {
+      const col = th.dataset.sortCol;
+      if (screenerSortCol === col) {
+        screenerSortDir = screenerSortDir === "desc" ? "asc" : "desc";
+      } else {
+        screenerSortCol = col;
+        screenerSortDir = col === "__name__" ? "asc" : "desc";
+      }
+      renderScreenerResultsTable();
+    });
+  });
+
+  if (rows.length === 0) {
+    body.innerHTML = `<tr><td colspan="${activeScreenerColumns.length + 3}" class="text-center text-muted-custom py-4">No companies matched your query conditions. Try relaxing a threshold or switching sectors.</td></tr>`;
+    return;
+  }
+
+  body.innerHTML = rows
+    .map((r, idx) => {
+      const cells = activeScreenerColumns
+        .map((col) => {
+          const val = r.metrics?.[col];
+          const disp = val !== null && val !== undefined ? val : "N/A";
+          return `<td class="text-end">${disp}</td>`;
+        })
+        .join("");
+
+      return `
+        <tr>
+          <td class="text-muted-custom">${idx + 1}.</td>
+          <td>
+            <a href="#" class="text-decoration-none fw-semibold" style="color: #60a5fa;"
+               onclick="event.preventDefault(); loadStock('${r.ticker}')">${r.name}</a>
+            <small class="text-muted-custom d-block">${r.ticker}</small>
+          </td>
+          <td><span class="badge bg-secondary">${r.sector || "N/A"}</span></td>
+          ${cells}
+        </tr>`;
+    })
+    .join("");
+}
+
+// Show All Ratios Helper Modal (Click a ratio to insert into Query textarea)
+$("openScreenerRatiosHelperBtn")?.addEventListener("click", () => {
+  const allCols =
+    lastScreenerData?.available_columns ||
+    (typeof RATIOS_GUIDE !== "undefined" ? Object.keys(RATIOS_GUIDE) : DEFAULT_SCREENER_COLUMNS);
+
+  $("guideModalTitle").textContent = "🧪 Click Any Ratio to Insert Into Your Query";
+  const renderPicker = (q = "") => {
+    const low = q.toLowerCase().trim();
+    const filtered = allCols.filter((c) => !low || c.toLowerCase().includes(low));
+    $("ratioInsertChipsBox").innerHTML = filtered
+      .map(
+        (c) => `
+        <button type="button" class="btn btn-sm btn-outline-info text-start insert-ratio-chip" data-rname="${c}">
+          + ${c}
+        </button>`
+      )
+      .join("");
+
+    $("ratioInsertChipsBox").querySelectorAll(".insert-ratio-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const ta = $("screenerQueryInput");
+        const prefix = ta.value.trim() ? `${ta.value.trim()} AND\n` : "";
+        ta.value = `${prefix}${btn.dataset.rname} > `;
+        ta.focus();
+      });
+    });
+  };
+
+  $("guideModalBody").innerHTML = `
+    <input type="text" id="helperRatioFilterInput" class="form-control form-control-sm form-control-themed mb-3"
+           placeholder="Search any of the 78+ ratios..." />
+    <div class="d-flex flex-wrap gap-2" id="ratioInsertChipsBox"></div>
+  `;
+  renderPicker("");
+  $("helperRatioFilterInput").addEventListener("input", (e) => renderPicker(e.target.value));
+  new bootstrap.Modal($("ratioGuideModal")).show();
+});
+
+// Edit 10 Screener Columns Modal
+$("openEditColumnsBtn")?.addEventListener("click", () => {
+  const allCols =
+    lastScreenerData?.available_columns ||
+    Array.from(
+      new Set([
+        ...DEFAULT_SCREENER_COLUMNS,
+        ...(typeof RATIOS_GUIDE !== "undefined" ? Object.keys(RATIOS_GUIDE) : []),
+      ])
+    );
+
+  let tempSelected = [...activeScreenerColumns];
+
+  const renderCheckboxes = (filter = "") => {
+    const low = filter.toLowerCase().trim();
+    $("selectedColCountBadge").textContent = `${tempSelected.length} / 10`;
+    const box = $("editColumnsCheckboxes");
+    box.innerHTML = allCols
+      .filter((c) => !low || c.toLowerCase().includes(low))
+      .map((col) => {
+        const checked = tempSelected.includes(col);
+        const disabled = !checked && tempSelected.length >= 10;
+        return `
+          <div class="col-md-6">
+            <label class="ratio-tile d-flex align-items-center gap-2 small w-100" style="cursor: pointer;">
+              <input type="checkbox" class="form-check-input mt-0 col-pick-cb" value="${col}"
+                     ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} />
+              <span>${col}</span>
+            </label>
+          </div>`;
+      })
+      .join("");
+
+    box.querySelectorAll(".col-pick-cb").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (cb.checked) {
+          if (tempSelected.length < 10 && !tempSelected.includes(cb.value)) {
+            tempSelected.push(cb.value);
+          }
+        } else {
+          tempSelected = tempSelected.filter((x) => x !== cb.value);
+        }
+        renderCheckboxes($("columnSearchInput").value);
+      });
+    });
+  };
+
+  $("columnSearchInput").value = "";
+  renderCheckboxes("");
+  $("columnSearchInput").oninput = (e) => renderCheckboxes(e.target.value);
+
+  $("resetDefaultColsBtn").onclick = () => {
+    tempSelected = [...DEFAULT_SCREENER_COLUMNS];
+    renderCheckboxes($("columnSearchInput").value);
+  };
+
+  $("applyScreenerColumnsBtn").onclick = () => {
+    if (tempSelected.length > 0) {
+      activeScreenerColumns = tempSelected;
+      localStorage.setItem("qv_screener_cols_v1", JSON.stringify(activeScreenerColumns));
+      renderScreenerResultsTable();
+    }
+  };
+
+  new bootstrap.Modal($("editColumnsModal")).show();
+});
+
+// Save & Load Custom Queries in localStorage
+function getSavedQueries() {
+  return JSON.parse(localStorage.getItem("qv_saved_queries_v1") || "[]");
+}
+
+function renderSavedQueriesStrip() {
+  const strip = $("savedQueriesStrip");
+  if (!strip) return;
+  const list = getSavedQueries();
+  if (list.length === 0) {
+    strip.innerHTML = `<span class="small text-muted-custom">Saved Queries:</span><span class="small text-muted-custom">None saved yet.</span>`;
+    return;
+  }
+  strip.innerHTML =
+    `<span class="small text-muted-custom">Saved Queries:</span>` +
+    list
+      .map(
+        (q, idx) => `
+        <span class="badge bg-dark border border-secondary d-inline-flex align-items-center gap-2 py-1 px-2">
+          <a href="#" class="text-info text-decoration-none" onclick="event.preventDefault(); loadSavedScreenerQuery(${idx})">${q.name}</a>
+          <span style="cursor:pointer;" class="text-danger" onclick="deleteSavedScreenerQuery(${idx})">×</span>
+        </span>`
+      )
+      .join("");
+}
+
+window.loadSavedScreenerQuery = function (idx) {
+  const item = getSavedQueries()[idx];
+  if (!item) return;
+  $("screenerSectorSelect").value = item.sector || "all";
+  $("screenerQueryInput").value = item.query || "";
+  executeScreenerQuery();
+};
+
+window.deleteSavedScreenerQuery = function (idx) {
+  const list = getSavedQueries();
+  list.splice(idx, 1);
+  localStorage.setItem("qv_saved_queries_v1", JSON.stringify(list));
+  renderSavedQueriesStrip();
+};
+
+$("saveScreenerQueryBtn")?.addEventListener("click", () => {
+  const query = $("screenerQueryInput").value.trim();
+  const sector = $("screenerSectorSelect").value;
+  const name = prompt("Enter a name for this saved screen:", `${sector.toUpperCase()} Screen`);
+  if (!name) return;
+  const list = getSavedQueries();
+  list.push({ name: name.trim(), sector, query });
+  localStorage.setItem("qv_saved_queries_v1", JSON.stringify(list));
+  renderSavedQueriesStrip();
+});
+
+// ============================================================================
+// 6. HEAD-TO-HEAD COMPARISON CONTROLLER & RENDERERS
 // ============================================================================
 
 function normalizeTickerInput(raw) {
@@ -299,7 +654,6 @@ function renderComparisonDashboard(items) {
   if (!items || items.length < 2) return;
   $("compareResultsSection").classList.remove("d-none");
 
-  // 1. Top Summary Cards
   const cardsRow = $("compareSummaryCards");
   cardsRow.innerHTML = "";
   const colClass = items.length === 3 ? "col-lg-4" : "col-lg-6";
@@ -339,7 +693,6 @@ function renderComparisonDashboard(items) {
       </div>`;
   });
 
-  // 2. Render Overlay Chart & Metric Matrix
   renderCompareOverlayChart();
   renderCompareMatrixTable(items);
 }
@@ -356,7 +709,6 @@ function renderCompareOverlayChart() {
   let datasets = [];
 
   if (activeCompareChartMode === "indexed_price") {
-    // Align trailing 252 trading days (1 Year) normalized to Base = 100
     const minLen = Math.min(
       252,
       ...lastCompareData.map((it) => (it.forecast.price_chart?.close || []).length)
@@ -378,7 +730,6 @@ function renderCompareOverlayChart() {
       };
     });
   } else {
-    // Multi-year fundamental comparison using Union of years
     const yearSet = new Set();
     lastCompareData.forEach((it) => {
       (it.historical_series?.years || []).forEach((y) => yearSet.add(y));
@@ -428,7 +779,6 @@ document.querySelectorAll(".cmp-chart-btn").forEach((btn) => {
   });
 });
 
-// Metrics where LOWER is better when highlighting the winner cell
 const LOWER_IS_BETTER_KEYWORDS = [
   "p/e", "p/b", "p/s", "peg", "ev / ebitda", "market cap-to-sales",
   "p/fcf", "p/cf", "p/b × p/e", "debt", "variance", "days", "cycle", "pledge", "capex to cfo"
@@ -460,7 +810,6 @@ function renderCompareMatrixTable(items) {
       ${items.map((it) => `<th>${it.meta.name} <small class="text-muted-custom">(${it.meta.ticker})</small></th>`).join("")}
     </tr>`;
 
-  // Prepend Guru & Sector Score rows, followed by all ratio categories
   const sections = [
     {
       title: "Guru & Sector Fit Scores (0–100)",
@@ -524,7 +873,7 @@ $("compareFilterInput")?.addEventListener("input", () => {
 });
 
 // ============================================================================
-// 6. VALUATION PARAMETER RECALCULATION & RESET CONTROLS
+// 7. VALUATION PARAMETER RECALCULATION & RESET CONTROLS
 // ============================================================================
 
 $("recalcBtn").addEventListener("click", () => {
@@ -547,7 +896,7 @@ $("resetParamsBtn").addEventListener("click", () => {
 });
 
 // ============================================================================
-// 7. MAIN DATA FETCHER & SINGLE-STOCK DASHBOARD RENDERER
+// 8. MAIN DATA FETCHER & SINGLE-STOCK DASHBOARD RENDERER
 // ============================================================================
 
 async function loadStock(ticker, updateUrl = true) {
@@ -623,7 +972,6 @@ function renderDashboard(data) {
   vBadge.className = `badge fs-6 bg-${ai.verdict_badge}`;
 
   updateWatchlistButtonState();
-
   renderSectorPlaybook(data.sector_analysis);
 
   $("grahamMultVal").textContent = $("grahamMultInput").value;
@@ -645,7 +993,7 @@ function renderDashboard(data) {
 }
 
 // ============================================================================
-// 8. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
+// 9. SCREENER-STYLE INTERACTIVE CHARTS, CROSSHAIR & DRAG-TO-MEASURE CAGR
 // ============================================================================
 
 function sliceByTimeframe(dates, arraysObj, tf) {
@@ -1021,7 +1369,7 @@ $("returnToggleBtn").addEventListener("click", () => {
 })();
 
 // ============================================================================
-// 9. 10/20-YEAR SHARE PRICE PROJECTION CHART & COMPOUNDING TABLE
+// 10. 10/20-YEAR SHARE PRICE PROJECTION CHART & COMPOUNDING TABLE
 // ============================================================================
 
 function renderProjectionChart(cur, forecast) {
@@ -1069,7 +1417,7 @@ function renderProjectionTable(cur, pr) {
 }
 
 // ============================================================================
-// 10. SECTOR PLAYBOOK, SEPARATE GURU EVALUATIONS & 78-RATIO GRID
+// 11. SECTOR PLAYBOOK, SEPARATE GURU EVALUATIONS & 78-RATIO GRID
 // ============================================================================
 
 function renderSectorPlaybook(sectorData) {
@@ -1268,7 +1616,7 @@ $("ratioFilterInput").addEventListener("input", () => {
 });
 
 // ============================================================================
-// 11. 3-COLOR VALUATION WATCHLIST (Green Undervalued | Yellow Fair | Red Overvalued)
+// 12. 3-COLOR VALUATION WATCHLIST (Green Undervalued | Yellow Fair | Red Overvalued)
 // ============================================================================
 
 function getWatchlist() {
@@ -1395,10 +1743,8 @@ $("refreshWatchlistBtn").addEventListener("click", async () => {
   renderFullWatchlistPage();
 });
 
-
-
 // ============================================================================
-// DIRECT ONE-CLICK PDF REPORT GENERATOR (Single Stock & Comparison)
+// 13. DIRECT ONE-CLICK PDF REPORT GENERATOR (Single Stock, Compare & Screener)
 // ============================================================================
 
 function exportHtmlToPdf(htmlString, filename) {
@@ -1521,11 +1867,35 @@ $("downloadComparePdfBtn")?.addEventListener("click", () => {
   sendTelemetry("DOWNLOAD_COMPARE_PDF", { tickers: fileSlug });
 });
 
+$("downloadScreenerPdfBtn")?.addEventListener("click", () => {
+  if (!lastScreenerData || !lastScreenerData.results) return;
+  const cols = activeScreenerColumns;
+  const headerHtml = `<tr><th style="border:1px solid #d1d5db; padding:4px;">Company</th>${cols
+    .map((c) => `<th style="border:1px solid #d1d5db; padding:4px;">${c}</th>`)
+    .join("")}</tr>`;
+  const rowsHtml = lastScreenerData.results
+    .map(
+      (r) =>
+        `<tr><td style="border:1px solid #d1d5db; padding:4px;"><strong>${r.name}</strong> (${r.ticker})</td>${cols
+          .map((c) => `<td style="border:1px solid #d1d5db; padding:4px;">${r.metrics?.[c] ?? "N/A"}</td>`)
+          .join("")}</tr>`
+    )
+    .join("");
 
-
+  const html = `
+    <div style="font-family: Arial, sans-serif; color:#111827; padding:10px;">
+      <h2 style="color:#4c1d95; margin:0 0 4px;">QuantValue Custom Query Screen Results</h2>
+      <div style="font-size:11px; margin-bottom:8px;">Universe: ${lastScreenerData.universe_label} | Matches: ${lastScreenerData.matched_count}</div>
+      <table style="width:100%; border-collapse:collapse; font-size:9px;">
+        <thead>${headerHtml}</thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>`;
+  exportHtmlToPdf(html, "QuantValue_Screener_Results.pdf");
+});
 
 // ============================================================================
-// 12. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
+// 14. BROWSER HISTORY POPSTATE & APPLICATION INITIALIZATION
 // ============================================================================
 
 window.addEventListener("popstate", () => {
@@ -1541,6 +1911,8 @@ window.addEventListener("popstate", () => {
     showView("watchlist", false);
   } else if (savedView === "compare") {
     showView("compare", false);
+  } else if (savedView === "screener") {
+    showView("screener", false);
   } else {
     showView("home", false);
   }
@@ -1562,12 +1934,14 @@ if (initialCompare) {
   showView("watchlist", false);
 } else if (initialView === "compare") {
   showView("compare", false);
+} else if (initialView === "screener") {
+  showView("screener", false);
 } else {
   showView("home", false);
 }
 
 // ============================================================================
-// 13. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
+// 15. SERVICE WORKER REGISTRATION & LIVE OFFLINE DETECTION
 // ============================================================================
 
 if ("serviceWorker" in navigator) {
